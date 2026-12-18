@@ -1,86 +1,57 @@
-# ChronicleClaw 史钳 · 安装与测试（v0.1 探针版）
+# ChronicleClaw 史钳 · 安装说明
 
-> 这一版的唯一任务：**验证接口、验证落盘、验证窗口**。
-> 不做三级卷册、不做神鉴、不做世界线——那些等这版跑通再上。
+适用于 ChronicleClaw 0.3.x（WorldBox 0.51.2 / NeoModLoader）。这是游戏 Mod，需先拥有《WorldBox》本体并安装 NeoModLoader。
 
----
+## 前置
 
-## 第 1 步 · 装 NeoModLoader（必须）
+- WorldBox 0.51.2（Steam 版）
+- [NeoModLoader](https://github.com/WorldBoxOpenMods/ModLoader/releases/latest)（下称 NML），并在游戏设置中开启实验模式
+- 无需 .NET 运行时；只有自行编译源码才需要 .NET SDK
 
-游戏原生只支持 asset mod（`StreamingAssets/mods` 里放贴图和 JSON），
-**代码 mod 必须靠 NML**，而且必须开实验模式。
+## 安装
 
-1. 下载 `NeoModLoader.dll`（当前稳定版 **1.2.1.1**，2026-10 发布）：
-   https://github.com/WorldBoxOpenMods/ModLoader/releases/latest
-2. 放进：
-   ```
-   E:\steam\steamapps\common\worldbox\worldbox_Data\StreamingAssets\mods\
-   ```
-3. 启动游戏 → 设置 → 打开 **实验模式 / experimental mode**。
-4. 确认加载：游戏主界面能看到模组入口，或日志里有 `[NML]` 字样。
+1. 按 NML 发布页说明装好 NeoModLoader。
+2. 把 `ChronicleClaw/` 整个文件夹放进游戏根目录的 `Mods/`，即 `WorldBox/Mods/ChronicleClaw/`。
+   文件夹内应有 `ChronicleClaw.dll`、`mod.json`、`icon.png` 和 `crab*.png`。
+3. 启动游戏，进入世界后按 **F9** 打开编年史窗口；也可以点游戏左侧的「史钳」入口。
 
-> NML 自己的代码里写死：`Paths.ModsPath = 游戏根目录\Mods`，
-> 所以**第三方 mod 放 `GAMEPATH\Mods\<模组名>\`**，不是 StreamingAssets 里。
-> `build.bat` 已按这个路径输出。
+首次运行时，书页会按游戏当前语言自动选用中文、English 或 Русский；之后以游戏内 Language: ZH / EN / RU 按钮的手动切换为准。
 
-## 第 2 步 · .NET SDK ✅ 已就绪
+## 数据放在哪
 
-已检测到 SDK **10.0.404**，这一步不用再做。
+所有记录都在游戏根目录的 `ChronicleClaws/` 下，与游戏存档分开：
 
-## 第 3 步 · 编译
+| 路径 | 内容 |
+|---|---|
+| `ChronicleClaws/WorldHistory/<世界名>/line_NN/` | 该世界的卷册、`events.jsonl`、活档案 |
+| `ChronicleClaws/WorldHistory/<世界名>/settings.json` | 本世界的设置覆盖 |
+| `ChronicleClaws/config.json` | 全局设置 |
+| `ChronicleClaws/setting_slot_1..3.json` | 三个设置槽位 |
+| `ChronicleClaws/lang.txt` | 界面语言（`zh` / `en` / `ru`） |
+| `ChronicleClaws/ui.json` | 窗口位置与大小 |
+| `ChronicleClaws/_exports/` | 导出的 md / txt / jsonl |
+| `ChronicleClaws/_archive/`、`_discarded/` | 归档与软删除的卷 |
+| `ChronicleClaws/_selfcheck.txt`、`_夜晚自检.md` | 自检结果 |
 
-双击：
+## 注意
 
-```
-.workbuddy\mod\build.bat
-```
+- 换 DLL 或更新 Mod 后，必须完全退出游戏再启动；NML 只在启动时加载程序集。
+- 更新时保留 `ChronicleClaws/` 目录即可保留历史；删掉它等于清空本 Mod 的全部记录，不会动游戏存档。
+- 同名世界重开或读档回退时，会另起 `line_NN`，旧线文件保留不动。
+- `events.jsonl` 只追加、不改写；切换界面语言不改变已写下的中文原文。
 
-它会做三件事：`dotnet build` → 复制 dll → 复制 `mod.json` 到 `Mods\ChronicleClaw\`。
+## 构建（可选）
 
-编译失败就把控制台里整段报错发我，多长都行。
+需要 .NET SDK，目标框架 .NET Framework 4.8，C# 7.3：
 
-## 第 4 步 · 进游戏测
-
-1. 进一张地图（新世界或旧存档都行）。
-2. 让世界跑一会儿（正常或高倍速），产生一些事件。
-3. 按 **F9**，出现「ChronicleClaw 史钳 · 世界编年史」小窗。
-4. 看三样东西：
-
-| 看什么 | 正常表现 | 不对说明 |
-|---|---|---|
-| 世界名 | 你存档的世界名 | 取不到 MapStats |
-| 年份 | 跟着游戏变 | `history_current_year` 读不到 |
-| 日志缓冲 | 0–2000 之间变化 | 日志容器没找到 |
-
-5. 再看磁盘：
-
-```
-E:\steam\steamapps\common\worldbox\ChronicleClaws\
-  _selfcheck.txt                 ← 自检报告，最有用
-  <世界名>\line_01\events.jsonl   ← 一行一条
-  <世界名>\line_01\chronicle.md   ← 人能读的正文
+```bash
+cd ChronicleClaw
+dotnet build ChronicleClaw.csproj -c Release
+cp bin/Release/ChronicleClaw.dll <WorldBox>/Mods/ChronicleClaw/
 ```
 
-## 第 5 步 · 把这三样发我
-
-1. `ChronicleClaws\_selfcheck.txt` 全文
-2. `events.jsonl` 前 5 行
-3. 小窗截图（或游戏日志里 `[ChronicleClaw]` 的行）
-
-有这三样，我就能把 23 个事件的中文模板和 `special1/2/3` 的真实含义全部校准——
-这是猜不出来的，必须看真实数据。
-
----
-
-## v0.1 已知的粗糙处（不是 bug，是故意的）
-
-- **首次运行不灌历史**：只从装上那一刻开始记，历史交给后续的「首次补录」。
-- **只有 8 条高置信模板**，其余显示为 `[未分类] 原始名 · s2 · s3`。
-- **卷册不分章**：全写进 `chronicle.md`，按年加 `##` 标题。
-- **世界线只有 `line_01`**：读档回退的判定还没接。
-- **窗口是 IMGUI 占位**：不是书页 UI，只为验证数据流。
+编译后同样要完全退出游戏再启动。
 
 ## 卸载
 
-删 `Mods\ChronicleClaw\` 整个文件夹即可。`ChronicleClaws\` 里的记录不会跟着删——
-删存档不该删记忆。
+删除 `Mods/ChronicleClaw/` 文件夹即可。`ChronicleClaws/` 里的记录不会随之删除，需要的话自行保留或移走。

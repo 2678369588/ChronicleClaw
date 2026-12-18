@@ -183,6 +183,9 @@ namespace ChronicleClaw
         static void BuildMap()
         {
             // === 带数字的句式：先跑，躲避「第 N 年」通用规则 ===
+            P(@"第\s*([\d,]+)\s*[–-]\s*([\d,]+)\s*年，共\s*([\d,]+)\s*年，无卷。史钳自第\s*([\d,]+)\s*年始录。",
+              "Years $1–$2 ($3 years in total), no volume. The Chronicle begins in Year $4. ",
+              "Годы $1–$2 (всего $3 лет), тома нет. Запись начинается с года $4. ");
             P(@"第\s*line_(\d+)\s*线\s*(\d[\d,]*)\s*条", "Line $1 · $2 entries", "Линия $1 · $2 записей");
             P(@"自第\s*(-?[\d,]+)\s*年起，史钳于此世执笔。", "Since Year $1, the Chronicle begins writing here.", "С года $1 Летопись начинает здесь писать.");
             P(@"上次异常中断，已恢复至第\s*(-?[\d,]+)\s*年（补回\s*(\d+)\s*条）", "Previous crash; recovered to Year $1 ($2 entries restored)", "Сбой в прошлый раз; восстановлено с года $1 ($2 записей восстановлено)");
@@ -233,9 +236,9 @@ namespace ChronicleClaw
 
             // === 神鉴 / 志 ===
             A("当前：", "Current: ", "Сейчас: "); A("（点「群 体」可展开分类）", "(click GROUPS to expand)", "(нажмите ГРУППЫ, чтобы раскрыть)");
-            A("（此档早于活档案，只有旧亡国名录）", "(older archive: fallen kingdoms only)", "(старый архив: только павшие королевства)");
+            A("（旧档：早于活档案，只存亡国名录）", "(older archive: fallen kingdoms only)", "(старый архив: только павшие королевства)");
             A("此档未收录小群体（共 ", "Minor groups not archived (", "Малые группы не архивируются (");
-            A("个群体；只收曾任国教/氏族、被神改过或已消散者）。", " groups; only former state religions/clans, god-edited or dissolved ones are kept).", " групп; сохраняются только бывшие государственные религии/кланы, изменённые богом или исчезнувшие).");
+            A("个；只收曾为国教/氏族、被神改过或已消散的）。", " groups; only former state religions/clans, god-edited or dissolved ones are kept).", " групп; сохраняются только бывшие государственные религии/кланы, изменённые богом или исчезнувшие).");
             A("此世尚无存续的条目。", "No living entries in this world.", "В этом мире нет существующих записей.");
             A("尚无故去的条目。", "No fallen entries yet.", "Пока нет павших записей.");
             A("此世尚无记录。", "No records in this world yet.", "В этом мире пока нет записей.");
@@ -250,12 +253,12 @@ namespace ChronicleClaw
             A("内容", "Content", "Содержание"); A("地望", "Location", "Местоположение"); A("王位世系", "Line of kings", "Династия");
             A("（无世系记录：此国在位者未曾更换，或史条早于本档）", "(no succession record: the throne never changed, or records predate this archive)", "(нет записи о престолонаследии: король не менялся или записи старше архива)");
             A("编年（", "Chronicle (", "Хроника ("); A("条）", " entries)", " записей)");
-            A("（无史条：该实体的事迹早于结构化记录，只在正文里）", "(no structured entries: this entity's deeds predate structured records and live only in the text)", "(нет структурированных записей: деяния этого объекта старше структурированных записей и есть только в тексте)");
+            A("（无条目：相关事迹只见于正文）", "(no entries: this entity's deeds appear only in the text)", "(нет записей: деяния этого объекта есть только в тексте)");
             A("……另有 ", "... and ", "... и ещё "); A("条，见世界史。", " more entries; see World History.", " записей; см. Историю мира.");
             A("此国亡于第 ", "This kingdom fell in Year ", "Это королевство пало в году "); A("，享国 ", ", lasting ", ", просуществовав ");
             A("，历 ", ", spanning ", ", за "); A("王", " kings", " королей"); A("，末王 ", ", last king ", ", последний король ");
             A("尚无可立传之人。", "No one worthy of a biography yet.", "Пока нет достойных биографии.");
-            A("卒于第 ", "Died in Year ", "Умер в году "); A("介绍", "Bio", "Биография"); A("缘：", "Reason: ", "Причина: ");
+            A("卒于第 ", "Died in Year ", "Умер в году "); A("年份不详", "Year unknown", "Год неизвестен"); A("亡国之主", "Last king", "Последний король"); A("约 ", "about ", "около "); A("介绍", "Bio", "Биография"); A("缘：", "Reason: ", "Причина: ");
             A("登记缘由", "Registered for", "Причина внесения");
             // 人物志留白（2026-12-18）：属性名/缘由/身份此前没入词表，外文界面会露出中文
             A("身份", "Role", "Статус"); A("结局", "Fate", "Исход"); A("见于史", "In the chronicle", "В хронике");
@@ -269,7 +272,7 @@ namespace ChronicleClaw
             A("名人：等级", "Notables: level", "Знаменитости: уровень");
 
             // === 设置页 ===
-            A("记录类别（只停新条目，旧书不改）", "Record categories (new entries only; old book untouched)", "Категории записей (только новые записи; старая книга не меняется)");
+            A("记录类别（只影响新条目，旧书不改）", "Record categories (new entries only; old book untouched)", "Категории записей (только новые записи; старая книга не меняется)");
             A("全部开启", "Enable all", "Включить все"); A("世界：", "World: ", "Мир: "); A("时间：", "Time: ", "Время: ");
             A("状态：", "Status: ", "Статус: "); A("体检：", "Health: ", "Проверка: "); A(" · 已录 ", " · Recorded ", " · Записано ");
             A("记录内容", "Recorded content", "Содержание записей"); A("时间与归档", "Time & archive", "Время и архив");
@@ -288,6 +291,35 @@ namespace ChronicleClaw
             A("立即刷写", "Flush now", "Записать сейчас"); A("打开目录", "Open folder", "Открыть папку");
             A("自检", "Self-check", "Самопроверка"); A("复位", "Reset", "Сброс"); A("导出清单", "Dump lists", "Вывести списки");
             A("恢复初始设置", "Restore defaults", "Сбросить настройки");
+
+            // 设置槽位 / 窄按钮简称：外文长词在固定行内会溢出，按钮统一用短词，说明文字保留完整含义。
+            A("历史目录", "History", "История");
+            A("读取／保存设置", "Setting slots", "Наборы");
+            A("读取", "Load", "Чит.");
+            A("保存", "Save", "Сохр.");
+            A("重命名", "Name", "Имя");
+            A("删除", "Del", "Удал.");
+            A("取消", "Cancel", "Отмена");
+            A("确定", "OK", "ОК");
+
+            // 设置槽位窗口 / 确认层 / 提示（2026-12-18 补三语，避免外文界面露出中文）
+            A("三个槽位各存一份设置（全局＋本世界）；读取会覆盖尚未保存的更改。", "Each of the three slots stores one setup (global + this world); loading it overwrites unsaved changes.", "Каждый из трёх слотов хранит один набор (глобальный + для этого мира); загрузка перезапишет несохранённые изменения.");
+            A("槽位 ", "Slot ", "Слот "); A("空槽位", "Empty slot", "Пустой слот");
+            A("方案 ", "Preset ", "Набор "); A("槽位为空", "Slot is empty", "Слот пуст");
+            A("已保存到槽位 ", "Saved to slot ", "Сохранено в слот ");
+            A("保存失败", "Save failed", "Ошибка сохранения"); A("读取失败：", "Load failed: ", "Ошибка чтения: ");
+            A("重命名失败", "Rename failed", "Ошибка переименования"); A("删除失败", "Delete failed", "Ошибка удаления");
+            A("确认", "Confirm", "Подтверждение"); A("读取设置", "Load settings", "Загрузить настройки");
+            A("覆盖保存", "Overwrite save", "Перезаписать"); A("重命名槽位", "Rename slot", "Переименовать слот");
+            A("删除槽位", "Delete slot", "Удалить слот"); A("请输入新的槽位名称：", "Enter a new slot name: ", "Введите новое имя слота: ");
+            A("名称不能为空。", "Name cannot be empty.", "Имя не может быть пустым.");
+            A("确定读取槽位「", "Load slot \"", "Загрузить слот \""); A("」吗？当前未保存的设置会被覆盖。", "\"? Unsaved settings will be overwritten.", "\"? Несохранённые настройки будут перезаписаны.");
+            A("槽位「", "Slot \"", "Слот \""); A("」已有设置，确定覆盖吗？", "\" already has settings. Overwrite?", "\" уже содержит настройки. Перезаписать?");
+            A("确定删除槽位「", "Delete slot \"", "Удалить слот \""); A("」吗？此操作不可撤销。", "\"? This cannot be undone.", "\"? Это действие необратимо.");
+            A("已读取槽位 ", "Loaded slot ", "Загружен слот "); A("已覆盖槽位 ", "Overwrote slot ", "Перезаписан слот ");
+            A("已重命名槽位 ", "Renamed slot ", "Слот переименован: "); A("已删除槽位 ", "Deleted slot ", "Слот удалён: ");
+            A("已读取全局设置；进入世界后本世界设置才会落盘", "Global settings loaded; this world's settings will be written once you enter a world.", "Глобальные настройки загружены; настройки этого мира будут записаны после входа в мир.");
+            A("尚未开始", "Not started", "Ещё не начато");
 
             // 设置项标签
             A("神力记录", "Power recording", "Запись сил"); A("阈值", "Threshold", "Порог"); A("全记", "All", "Все");
@@ -329,6 +361,7 @@ namespace ChronicleClaw
             A("立国。", "founded the kingdom.", "основал королевство."); A("立国", "founded", "основал");
             A("建城。", "founded a city.", "основал город."); A("建城", "founded a city", "основал город");
             A("继位。", "succeeded to the throne.", "вступил на престол."); A("即位。", "ascended the throne.", "взошёл на престол.");
+            A("王 易主，前任", " changed rulers; the previous one ", " сменил правителя; прежний "); A("在位 ", "reigned ", "правил "); A(" 亡。历 ", " perished after ", " погибло, просуществовав ");
             A("改称 ", "renamed to ", "переименовано в "); A("更名「", "renamed to \"", "переименовано в \"");
             A("立王室氏族 ", "established royal clan ", "основал королевский клан "); A("王室氏族改称 ", "royal clan renamed to ", "королевский клан переименован в ");
             A("亡。", "perished.", "погибло."); A("毁。", "was destroyed.", "был разрушен."); A("遇害。", "was assassinated.", "был убит.");
@@ -347,12 +380,12 @@ namespace ChronicleClaw
             A("施于世间", "bestowed upon the world", "ниспослано на мир"); A("降于世间", "descended upon the world", "сошло на мир");
             A("纪元更替，自此入", "The era changed; now entering ", "Эра сменилась; наступает ");
             A("此世初开，无国，无城，无人识字。", "The world begins: no kingdoms, no cities, no one can read.", "Мир только начался: нет королевств, нет городов, никто не умеет читать.");
-            A("此前之事，唯存档中残存之记，已尽数补入，不足者留白。", "Earlier events were backfilled from what survived in the save; gaps left blank.", "Прошлые события восстановлены из того, что сохранилось в сейве; пропуски оставлены пустыми.");
+            A("此前之事，已据存档残记尽数补入；不可考者，留白。", "Earlier events were backfilled from the surviving save records; what cannot be recovered is left blank.", "Прошлые события восстановлены по уцелевшим записям сейва; что восстановить нельзя — оставлено пустым.");
             A("此前之事，无记可考，留白。", "Earlier events have no surviving record; left blank.", "Прошлые события не имеют сохранившихся записей; оставлено пустым.");
-            A("年，无卷。史钳自第 ", " years with no volume. The Chronicle begins in Year ", " лет без тома. Летопись начинается с года ");
-            A("年始录。", " onward.", "beyond."); A("年起，史钳于此世执笔。", " and the Chronicle begins writing here.", " и Летопись начинает здесь писать.");
-            A("此卷所记，自第 ", "This volume records from Year ", "Этот том описывает с года "); A("此卷终。", "End of volume.", "Конец тома.");
-            A("记。", " recorded.", " записано."); A("⟲ ", "(backfilled) ", "(восстановлено) ");
+            A("年，无卷。史钳自", " years with no volume. The Chronicle begins in ", " лет без тома. Запись начинается: "); A("，共 ", ", ", ", ");
+            A("始录。", ".", "."); A("年起，史钳于此世执笔。", " and the Chronicle begins writing here.", " и Летопись начинает здесь писать.");
+            A("此卷所记，自第 ", "This volume records from Year ", "Этот том описывает с года ");             A("此卷终。", "End of volume. ", "Конец тома. ");
+            A("记。", " kept the record.", " ведёт запись."); A("⟲ ", "(backfilled) ", "(восстановлено) ");
 
             // === 事件正文：灾变 ===
             A("天火降世，亡", "Heavenly fire rained down, killing ", "Небесный огонь обрушился, погибло ");
@@ -365,7 +398,7 @@ namespace ChronicleClaw
 
             // === 事件正文：神之编辑 ===
             A("神垂青 ", "The god favored ", "Бог отметил "); A("，标为最爱。", ", marked as favorite.", ", пометил как избранного.");
-            A("失最爱之名。", "lost the favored status.", "потерял статус избранного."); A("神之所爱 ", "The god's favorite ", "Избранник бога ");
+            A("失最爱之名。", "lost the favored status.", "потерял статус избранного."); A("神移开目光，", "The god looked away; ", "Бог отвёл взгляд: "); A("神之所爱 ", "The god's favorite ", "Избранник бога ");
             A("亡故。", "passed away.", "умер."); A("神降身于 ", "The god possessed ", "Бог вселился в ");
             A("，亲驭之。", ", taking direct control.", ", управляя напрямую."); A("神离 ", "The god left ", "Бог покинул ");
             A("之身。", "'s body.", "."); A("神亲驭之 ", "The god's vessel ", "Сосуд бога ");
@@ -375,12 +408,12 @@ namespace ChronicleClaw
             A("神收 ", "The god removed ", "Бог убрал "); A("神收回 ", "The god withdrew ", "Бог отозвал ");
             A("神改 ", "The god altered ", "Бог изменил "); A("神改写 ", "The god rewrote ", "Бог переписал ");
             A("神禁 ", "The god disabled ", "Бог запретил "); A("神许 ", "The god enabled ", "Бог разрешил ");
-            A("神赐 ", "The god gave ", "Бог дал "); A("神之圣痕落于 ", "The divine stigma fell upon ", "Божественная метка пала на ");
+            A("神赐 ", "The god gave ", "Бог дал "); A("神之圣痕落于 ", "The divine stigma fell upon ", "Божественная метка пала на "); A("，自兹受造。", ", marked as god-made.", ", отмечен как творение бога.");
             A("神之圣痕", "Divine stigma", "Божественная метка"); A("为仪", " as ritual", " как ритуал"); A("为教义", " as doctrine", " как учение");
             A("之术", " art", " искусство"); A("为「", " as \"", " как \""); A("，改其性分", ", altered its nature", ", изменил его природу");
             // 动态特质名结构词：名字保留原文，只翻「的XX」结构
             A("的血脉", "'s bloodline", " кровь"); A("的性情", "'s nature", " природу");
-            A("的装束", "'s outfit", " наряд"); A("的技能", "'s skill", " навык");
+            A("的装束", "'s outfit", " наряд"); A("的技能", "'s skill", " навык"); A(" 的「", "'s \"", " — «"); A(" 之「", "'s \"", " — «");
             A("，授", ", granted ", ", даровал "); A("，收", ", removed ", ", убрал "); A("，废", ", disabled ", ", отключил ");
             A("，立", ", established ", ", основал "); A("，定", ", set ", ", установил "); A("，去", ", removed ", ", удалил ");
             A("，属 ", ", belonging to ", ", принадлежащий "); A("，命中 ", ", hit ", ", попал в "); A("，赋", ", granted ", ", даровал ");

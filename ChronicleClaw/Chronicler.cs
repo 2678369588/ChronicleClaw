@@ -4,6 +4,7 @@ using System.Reflection;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using UnityEngine;
 
@@ -17,6 +18,7 @@ namespace ChronicleClaw
     internal static class Chronicler
     {
         internal static string RootDir = "";
+        internal static string HistoryRootDir = "";
         internal static string WorldDir = "";
         internal static string LineDir = "";
         /// <summary>当前线标签，如 line_02（神鉴与档案都用它标「这是第几线」）。</summary>
@@ -201,7 +203,7 @@ namespace ChronicleClaw
             new SettingDef("month_precision","月精度",1,CfgKind.Enum,"全月名","全月名","四季","关"),
             new SettingDef("gap_note","缺卷保留",1,CfgKind.Bool,"true"),
 
-            new SettingDef("output_dir","编年史目录",2,CfgKind.Text,"ChronicleClaws"),
+            new SettingDef("output_dir","编年史目录",2,CfgKind.Text,"ChronicleClaws\\WorldHistory"),
             new SettingDef("export_format","导出格式",2,CfgKind.Enum,"md+jsonl","md","md+jsonl","txt"),
             new SettingDef("autosave","自动保存",2,CfgKind.Enum,"成卷","成卷","定时","退出"),
             new SettingDef("autosave_interval","定时间隔（秒）",2,CfgKind.Int,"600"),
@@ -328,6 +330,197 @@ namespace ChronicleClaw
             }
         }
 
+        // ---------- 设置槽位：3 个可命名方案，保存当前全局+本世界覆盖 ----------
+
+        internal const int SettingSlotCount = 3;
+
+        static string SettingSlotPath(int slot)
+        {
+            if (string.IsNullOrEmpty(RootDir) || slot < 0 || slot >= SettingSlotCount) return null;
+            return Path.Combine(RootDir, "setting_slot_" + (slot + 1) + ".json");
+        }
+
+        internal static string SettingSlotName(int slot)
+        {
+            try
+            {
+                string p = SettingSlotPath(slot);
+                if (p == null || !File.Exists(p)) return "";
+                string s = File.ReadAllText(p, Encoding.UTF8);
+                Match m = Regex.Match(s, "\"name\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"");
+                return m.Success ? UnescapeJson(m.Groups[1].Value) : "槽位 " + (slot + 1);
+            }
+            catch { return "槽位 " + (slot + 1); }
+        }
+
+        internal static bool SettingSlotExists(int slot)
+        {
+            string p = SettingSlotPath(slot);
+            return p != null && File.Exists(p);
+        }
+
+        internal static bool SaveSettingSlot(int slot, string name)
+        {
+            try
+            {
+                string p = SettingSlotPath(slot);
+                if (p == null) return false;
+                if (string.IsNullOrWhiteSpace(name)) name = "槽位 " + (slot + 1);
+                StringBuilder sb = new StringBuilder("{\"schema\":1");
+                sb.Append(",\"name\":\"").Append(Esc(name.Trim())).Append('"');
+                AppendCfgObject(sb, "global", _globalCfg);
+                AppendCfgObject(sb, "world", _worldCfg);
+                sb.Append('}');
+                File.WriteAllText(p, sb.ToString(), new UTF8Encoding(false));
+                return true;
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning("[ChronicleClaw] SaveSettingSlot: " + e.Message);
+                return false;
+            }
+        }
+
+        static void AppendCfgObject(StringBuilder sb, string key, Dictionary<string, string> cfg)
+        {
+            sb.Append(",\"").Append(key).Append("\":{");
+            bool first = true;
+            foreach (KeyValuePair<string, string> kv in cfg)
+            {
+                if (!first) sb.Append(',');
+                first = false;
+                bool quoted = IsTextCfg(kv.Key);
+                sb.Append('"').Append(Esc(kv.Key)).Append("\":");
+                if (quoted) sb.Append('"').Append(Esc(kv.Value)).Append('"');
+                else sb.Append(kv.Value);
+            }
+            sb.Append('}');
+        }
+
+        static bool IsTextCfg(string key)
+        {
+            for (int i = 0; i < Defs.Length; i++)
+                if (Defs[i].Key == key)
+                    return Defs[i].Kind == CfgKind.Text || Defs[i].Kind == CfgKind.Enum;
+            return false;
+        }
+
+        internal static bool LoadSettingSlot(int slot, out string message)
+        {
+            message = "";
+            try
+            {
+                string p = SettingSlotPath(slot);
+                if (p == null || !File.Exists(p)) { message = "槽位为空"; return false; }
+                string json = File.ReadAllText(p, Encoding.UTF8);
+                Dictionary<string, string> g = new Dictionary<string, string>();
+                Dictionary<string, string> w = new Dictionary<string, string>();
+                string gj = ExtractJsonObject(json, "global");
+                string wj = ExtractJsonObject(json, "world");
+                if (!string.IsNullOrEmpty(gj)) ReadCfg(gj, g);
+                if (!string.IsNullOrEmpty(wj)) ReadCfg(wj, w);
+
+                _globalCfg.Clear();
+                _worldCfg.Clear();
+                foreach (KeyValuePair<string, string> kv in g) _globalCfg[kv.Key] = kv.Value;
+                foreach (KeyValuePair<string, string> kv in w) _worldCfg[kv.Key] = kv.Value;
+                WriteCfgFile(GlobalPath(), _globalCfg);
+                string sp = SettingsPath();
+                if (!string.IsNullOrEmpty(sp))
+                {
+                    WriteCfgFile(sp, _worldCfg);
+                    LoadSettings();
+                }
+                else
+                {
+                    message = "已读取全局设置；进入世界后本世界设置才会落盘";
+                }
+                Debug.Log("[ChronicleClaw] 设置槽位 " + (slot + 1) + " 已读取");
+                return true;
+            }
+            catch (Exception e)
+            {
+                message = e.Message;
+                Debug.LogWarning("[ChronicleClaw] LoadSettingSlot: " + e.Message);
+                return false;
+            }
+        }
+
+        internal static bool RenameSettingSlot(int slot, string name)
+        {
+            try
+            {
+                string p = SettingSlotPath(slot);
+                if (p == null || !File.Exists(p) || string.IsNullOrWhiteSpace(name)) return false;
+                string json = File.ReadAllText(p, Encoding.UTF8);
+                string escaped = Esc(name.Trim());
+                if (Regex.IsMatch(json, "\"name\"\\s*:\\s*\"(?:\\\\.|[^\"\\\\])*\""))
+                    json = Regex.Replace(json, "\"name\"\\s*:\\s*\"(?:\\\\.|[^\"\\\\])*\"",
+                                         "\"name\":\"" + escaped + "\"");
+                else
+                    json = "{\"schema\":1,\"name\":\"" + escaped + "\"," + json.Substring(1);
+                File.WriteAllText(p, json, new UTF8Encoding(false));
+                return true;
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning("[ChronicleClaw] RenameSettingSlot: " + e.Message);
+                return false;
+            }
+        }
+
+        internal static bool DeleteSettingSlot(int slot)
+        {
+            try
+            {
+                string p = SettingSlotPath(slot);
+                if (p == null || !File.Exists(p)) return false;
+                File.Delete(p);
+                return true;
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning("[ChronicleClaw] DeleteSettingSlot: " + e.Message);
+                return false;
+            }
+        }
+
+        static string ExtractJsonObject(string json, string key)
+        {
+            Match m = Regex.Match(json, "\"" + Regex.Escape(key) + "\"\\s*:\\s*\\{");
+            if (!m.Success) return "";
+            int start = json.IndexOf('{', m.Index + m.Length - 1);
+            if (start < 0) return "";
+            int depth = 0;
+            bool inStr = false;
+            bool esc = false;
+            for (int i = start; i < json.Length; i++)
+            {
+                char c = json[i];
+                if (inStr)
+                {
+                    if (esc) esc = false;
+                    else if (c == '\\') esc = true;
+                    else if (c == '"') inStr = false;
+                    continue;
+                }
+                if (c == '"') inStr = true;
+                else if (c == '{') depth++;
+                else if (c == '}')
+                {
+                    depth--;
+                    if (depth == 0) return json.Substring(start, i - start + 1);
+                }
+            }
+            return "";
+        }
+
+        static string UnescapeJson(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return s;
+            return s.Replace("\\\"", "\"").Replace("\\\\", "\\").Replace("\\n", "\n");
+        }
+
         static string GlobalPath()
         {
             return string.IsNullOrEmpty(RootDir) ? null : Path.Combine(RootDir, "config.json");
@@ -434,7 +627,10 @@ namespace ChronicleClaw
             {
                 string gameRoot = Path.GetDirectoryName(Application.dataPath.TrimEnd('\\', '/'));
                 RootDir = Path.Combine(gameRoot, "ChronicleClaws");
+                HistoryRootDir = Path.Combine(RootDir, "WorldHistory");
                 Directory.CreateDirectory(RootDir);
+                Directory.CreateDirectory(HistoryRootDir);
+                MigrateAllLegacyWorldDirs();
 
                 // 异常中断提示：正常退出会删掉 _running；还在就说明上次没走 Shutdown。
                 try
@@ -451,6 +647,7 @@ namespace ChronicleClaw
                 catch { }
 
                 GameBridge.Init();
+                DeathHook.Install();
                 File.WriteAllText(Path.Combine(RootDir, "_selfcheck.txt"), GameBridge.SelfCheckReport(), Encoding.UTF8);
 
                 // 门槛：地图已装载 + 世界名非空 + 年份已可读。
@@ -465,7 +662,7 @@ namespace ChronicleClaw
                 }
 
                 string world = Sanitize(GameBridge.WorldName);
-                WorldDir = Path.Combine(RootDir, world);
+                WorldDir = ResolveWorldDir(world);
                 WriteWorldInfo();
                 LoadSettings();
                 PickLine();
@@ -511,6 +708,111 @@ namespace ChronicleClaw
                 LastMessage = "初始化失败：" + e.Message;
                 Debug.LogError("[ChronicleClaw] Init: " + e);
             }
+        }
+
+        /// <summary>启动时迁移所有旧版世界目录；系统目录（_archive/_dump 等）不动。</summary>
+        static void MigrateAllLegacyWorldDirs()
+        {
+            try
+            {
+                foreach (string legacy in Directory.GetDirectories(RootDir))
+                {
+                    string name = Path.GetFileName(legacy);
+                    if (string.IsNullOrEmpty(name) ||
+                        name.Equals("WorldHistory", StringComparison.OrdinalIgnoreCase) ||
+                        name.StartsWith("_") || name.StartsWith("."))
+                        continue;
+
+                    bool looksLikeWorld =
+                        Directory.GetDirectories(legacy, "line_*").Length > 0 ||
+                        File.Exists(Path.Combine(legacy, "meta.json")) ||
+                        File.Exists(Path.Combine(legacy, "registry.tsv")) ||
+                        File.Exists(Path.Combine(legacy, "events.jsonl"));
+                    if (!looksLikeWorld) continue;
+
+                    ResolveWorldDir(name);
+                }
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning("[ChronicleClaw] 批量迁移旧历史目录失败: " + e.Message);
+            }
+        }
+
+        /// <summary>
+        /// 新世界史目录：ChronicleClaws/WorldHistory/&lt;世界名&gt;。
+        /// 旧版本直接放在 ChronicleClaws/&lt;世界名&gt;；首次进入时整体迁移，避免“改路径后旧史消失”。
+        /// </summary>
+        static string ResolveWorldDir(string safeWorldName)
+        {
+            string preferred = Path.Combine(HistoryRootDir, safeWorldName);
+            string legacy = Path.Combine(RootDir, safeWorldName);
+            try
+            {
+                if (Directory.Exists(legacy) &&
+                    !string.Equals(Path.GetFullPath(legacy), Path.GetFullPath(preferred), StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!Directory.Exists(preferred))
+                    {
+                        Directory.CreateDirectory(HistoryRootDir);
+                        Directory.Move(legacy, preferred);
+                        Debug.Log("[ChronicleClaw] 历史目录迁移 " + legacy + " → " + preferred);
+                    }
+                    else
+                    {
+                        MergeLegacyWorldDir(legacy, preferred);
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning("[ChronicleClaw] 历史目录迁移失败，本世界仍使用新目录: " + e.Message);
+            }
+            Directory.CreateDirectory(preferred);
+            return preferred;
+        }
+
+        static void MergeLegacyWorldDir(string legacy, string preferred)
+        {
+            string backupRoot = Path.Combine(preferred, "_legacy_" + DateTime.Now.ToString("yyyyMMdd_HHmmss"));
+            foreach (string dir in Directory.GetDirectories(legacy))
+            {
+                string target = Path.Combine(preferred, Path.GetFileName(dir));
+                if (!Directory.Exists(target)) Directory.Move(dir, target);
+                else
+                {
+                    Directory.CreateDirectory(backupRoot);
+                    Directory.Move(dir, Path.Combine(backupRoot, Path.GetFileName(dir)));
+                }
+            }
+            foreach (string file in Directory.GetFiles(legacy))
+            {
+                string target = Path.Combine(preferred, Path.GetFileName(file));
+                if (!File.Exists(target)) File.Move(file, target);
+                else
+                {
+                    Directory.CreateDirectory(backupRoot);
+                    File.Move(file, Path.Combine(backupRoot, Path.GetFileName(file)));
+                }
+            }
+            try { if (Directory.GetFileSystemEntries(legacy).Length == 0) Directory.Delete(legacy); } catch { }
+            Debug.Log("[ChronicleClaw] 新旧历史目录均存在，未冲突内容已合并；冲突项备份到 " + backupRoot);
+        }
+
+        internal static void OpenHistoryFolder()
+        {
+            try
+            {
+                string d = !string.IsNullOrEmpty(WorldDir) ? WorldDir :
+                           !string.IsNullOrEmpty(HistoryRootDir) ? HistoryRootDir : RootDir;
+                if (string.IsNullOrEmpty(d)) return;
+                Directory.CreateDirectory(d);
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", "\"" + d + "\"")
+                {
+                    UseShellExecute = true
+                });
+            }
+            catch (Exception e) { Debug.LogWarning("[ChronicleClaw] OpenHistoryFolder: " + e.Message); }
         }
 
         /// <summary>选一条世界线：已有 line_NN 里取编号最大的继续写，没有就从 01 开始。</summary>
@@ -1138,11 +1440,11 @@ namespace ChronicleClaw
                     if (live - gapFrom >= 1)
                     {
                         int gapTo = live - 1;
-                        string note = "第 " + gapFrom.ToString("N0") + " – " + gapTo.ToString("N0") +
+                        string note = "第 " + gapFrom.ToString("N0") + "–" + gapTo.ToString("N0") +
                                       " 年，共 " + (gapTo - gapFrom + 1).ToString("N0") +
                                       " 年，无卷。史钳自第 " + live.ToString("N0") + " 年始录。" +
                                       (first >= 0
-                                        ? "此前之事，唯存档中残存之记，已尽数补入，不足者留白。"
+                                        ? "此前之事，已据存档残记尽数补入；不可考者，留白。"
                                         : "此前之事，无记可考，留白。");
                         WriteMd(gapFrom, note);
                         EmitEx("system", "gap_note", note, false, gapFrom, -1,
@@ -1544,7 +1846,7 @@ namespace ChronicleClaw
                 if (CfgBool("signoff"))
                 {
                     _chap.WriteLine();
-                    _chap.WriteLine("此卷终。" + CfgText("signature") + " 记。");
+                    _chap.WriteLine("此卷终。" + CfgText("signature") + "记。");
                 }
                 _chap.Flush();
                 _chap.Dispose();
@@ -1647,6 +1949,10 @@ namespace ChronicleClaw
             _favorites.Clear();
             _possessed.Clear();
             _followed.Clear();
+            ClearSpecialActors();
+            _species.Clear();
+            _editorSeen.Clear();
+            _editorScanAt = -999f;
             _wars.Clear();
             _edits.Clear();
             _subBirth.Clear();
@@ -1820,6 +2126,8 @@ namespace ChronicleClaw
                     int after;
                     if (!_notable.Contains(kv.Key)) continue;
                     if (!now.TryGetValue(kv.Key, out after) || after >= kv.Value) continue;
+                    // 蟹斯拉由 DeathHook 按个体死亡事件记录，避免计数轮询与事件各记一条。
+                    if (DeathHook.IsActive && _specialDeathSpecies.Contains(kv.Key)) continue;
                     string n2;
                     if (!_speciesName.TryGetValue(kv.Key, out n2)) n2 = kv.Key;
                     Emit("unit", "species_death", DeathText(kv.Key, n2, kv.Value - after), true);
@@ -1831,7 +2139,8 @@ namespace ChronicleClaw
                     bool notable = _notable.Contains(kv.Key);
                     // 野怪会自动重生，「绝迹」是常态噪音，不入史（作者反馈）；
                     // 只有玩家投放过的物种才记死亡
-                    if (notable)
+                    // 蟹斯拉由 DeathHook 按个体死亡事件记录，避免计数轮询与事件各记一条。
+                    if (notable && !(DeathHook.IsActive && _specialDeathSpecies.Contains(kv.Key)))
                         Emit("unit", "species_death", DeathText(kv.Key, n3, kv.Value), true);
                 }
             }
@@ -1844,9 +2153,101 @@ namespace ChronicleClaw
         // 想改措辞只动这一个方法。
         static string DeathText(string id, string name, int died)
         {
-            if (id == "crabzilla" && died == 1)
+            if (!string.IsNullOrEmpty(id) && id.Equals("crabzilla", StringComparison.OrdinalIgnoreCase) && died == 1)
                 return name + " 陨落，其亡也如核爆，天地为之震。";
             return name + " 死 " + died.ToString("N0") + " 只。";
+        }
+
+        static void TrackSpecialActor(object u)
+        {
+            try
+            {
+                if (u == null) return;
+                object asset = GameBridge.Get(u, "asset");
+                string sid = asset == null ? "" : GameBridge.AssetId(asset);
+                if (string.IsNullOrEmpty(sid) || !_specialDeathSpecies.Contains(sid)) return;
+
+                long aid = ActorKey(u);
+                if (_deathEmitted.Contains(aid)) return;
+                _specialAlive.Add(aid);
+                _specialSpecies[aid] = sid;
+                string nm = SpeciesName(asset, sid);
+                if (!string.IsNullOrEmpty(nm)) _specialNames[aid] = nm;
+                else if (!_specialNames.ContainsKey(aid)) _specialNames[aid] = "蟹斯拉";
+            }
+            catch { }
+        }
+
+        /// <summary>Harmony 死亡补丁入口：蟹斯拉可能在两次轮询之间生成并死亡，只能靠事件捕获。</summary>
+        internal static void NotifyActorDeathFromHook(object u)
+        {
+            try
+            {
+                if (u == null) return;
+
+                object asset = GameBridge.Get(u, "asset");
+                string sid = asset == null ? "" : GameBridge.AssetId(asset);
+                if (string.IsNullOrEmpty(sid) || !_specialDeathSpecies.Contains(sid)) return;
+
+                bool canWrite = _jsonl != null && CatEnabled("unit");
+                Debug.Log("[ChronicleClaw] 收到蟹斯拉死亡事件 · aid=" + ActorKey(u) +
+                          " · 记录通道=" + (canWrite ? "开" : "未就绪/已关"));
+                if (!canWrite) return;
+
+                long aid = ActorKey(u);
+                if (!_deathEmitted.Add(aid)) return;
+
+                string nm = SpeciesName(asset, sid);
+                if (string.IsNullOrEmpty(nm)) nm = "蟹斯拉";
+                _specialSpecies.Remove(aid);
+                _specialNames.Remove(aid);
+                _specialAlive.Remove(aid);
+
+                EmitObj("unit", "species_death", DeathText(sid, nm, 1), true,
+                        "U:" + aid, nm, u, "species_death");
+                Flush();   // 死亡是瞬间事件，立刻落盘，避免游戏随后自爆清场/退出造成最后一条丢失。
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning("[ChronicleClaw] 死亡钩子记录异常: " + e.Message);
+            }
+        }
+
+        static void FinishSpecialActors()
+        {
+            if (_specialSpecies.Count == 0) { _specialAlive.Clear(); return; }
+            List<long> dead = null;
+            foreach (long aid in _specialSpecies.Keys)
+                if (!_specialAlive.Contains(aid)) (dead ?? (dead = new List<long>())).Add(aid);
+            _specialAlive.Clear();
+            if (dead == null) return;
+
+            for (int i = 0; i < dead.Count; i++)
+            {
+                long aid = dead[i];
+                if (_deathEmitted.Contains(aid))
+                {
+                    _specialSpecies.Remove(aid);
+                    _specialNames.Remove(aid);
+                    continue;
+                }
+
+                string sid = _specialSpecies.TryGetValue(aid, out string s) ? s : "crabzilla";
+                string nm = _specialNames.TryGetValue(aid, out string n) && !string.IsNullOrEmpty(n) ? n : "蟹斯拉";
+                _specialSpecies.Remove(aid);
+                _specialNames.Remove(aid);
+                _deathEmitted.Add(aid);
+                EmitObj("unit", "species_death", DeathText(sid, nm, 1), true,
+                        "U:" + aid, nm, null, "species_death");
+            }
+        }
+
+        static void ClearSpecialActors()
+        {
+            _specialSpecies.Clear();
+            _specialNames.Clear();
+            _specialAlive.Clear();
+            _deathEmitted.Clear();
         }
 
         // ---------- 玩家最爱 / 附身操控 / 镜头跟随 ----------
@@ -2066,6 +2467,58 @@ namespace ChronicleClaw
             return s;
         }
 
+        // 玩家编辑器窗口活跃时间。王国特质也会被模拟自然增减，不能像宗教/氏族内容那样无条件差分；
+        // 因此王国通道只在对应编辑器打开前后的短窗口内落笔。
+        static readonly Dictionary<string, float> _editorSeen = new Dictionary<string, float>();
+        static float _editorScanAt = -999f;
+
+        static void ScanOpenEditors()
+        {
+            float now = UnityEngine.Time.realtimeSinceStartup;
+            if (now - _editorScanAt < 0.75f) return;
+            _editorScanAt = now;
+            try
+            {
+                MonoBehaviour[] comps = UnityEngine.Object.FindObjectsOfType<MonoBehaviour>();
+                if (comps == null) return;
+                for (int i = 0; i < comps.Length; i++)
+                {
+                    MonoBehaviour c = comps[i];
+                    if (c == null || !c.isActiveAndEnabled) continue;
+                    string fn;
+                    try { fn = c.GetType().FullName ?? ""; } catch { continue; }
+                    if (fn.IndexOf("Editor", StringComparison.OrdinalIgnoreCase) < 0 &&
+                        fn.IndexOf("TraitsGrid", StringComparison.OrdinalIgnoreCase) < 0 &&
+                        fn.IndexOf("SelectedContainerTraits", StringComparison.OrdinalIgnoreCase) < 0)
+                        continue;
+                    string kind = EditorKindFromTypeName(fn);
+                    if (!string.IsNullOrEmpty(kind)) _editorSeen[kind] = now;
+                }
+            }
+            catch { }
+        }
+
+        static string EditorKindFromTypeName(string fullName)
+        {
+            if (string.IsNullOrEmpty(fullName)) return "";
+            // 泛型窗口的 FullName 会带泛型参数名，例如 WindowTraits`2[[...KingdomTrait...]]。
+            if (fullName.IndexOf("Kingdom", StringComparison.OrdinalIgnoreCase) >= 0) return "kingdom";
+            if (fullName.IndexOf("Religion", StringComparison.OrdinalIgnoreCase) >= 0) return "religion";
+            if (fullName.IndexOf("Culture", StringComparison.OrdinalIgnoreCase) >= 0) return "culture";
+            if (fullName.IndexOf("Language", StringComparison.OrdinalIgnoreCase) >= 0) return "language";
+            if (fullName.IndexOf("Clan", StringComparison.OrdinalIgnoreCase) >= 0) return "clan";
+            if (fullName.IndexOf("Subspecies", StringComparison.OrdinalIgnoreCase) >= 0) return "subspecies";
+            if (fullName.IndexOf("Actor", StringComparison.OrdinalIgnoreCase) >= 0) return "actor";
+            return "";
+        }
+
+        static bool EditorRecentlyOpen(string kind, float withinSeconds = 20f)
+        {
+            float t;
+            if (!_editorSeen.TryGetValue(kind, out t)) return false;
+            return UnityEngine.Time.realtimeSinceStartup - t <= withinSeconds;
+        }
+
         static string TraitSigOf(object u, out List<string> names)
         {
             names = new List<string>();
@@ -2164,15 +2617,21 @@ namespace ChronicleClaw
             _subRound.Clear();
 
             HashSet<long> alive = new HashSet<long>();
+            _specialAlive.Clear();
             int guard = 0;
             for (int i = 0; i < list.Count && guard < 8000; i++, guard++)
             {
                 object u = list[i];
                 if (u == null) continue;
                 // 单只出异常只跳过这一只，别把整轮差分（连同世界线分支检查）一起拖死
-                try { DiffEditsOne(u, alive); }
+                try
+                {
+                    TrackSpecialActor(u);
+                    DiffEditsOne(u, alive);
+                }
                 catch (Exception e) { Debug.LogWarning("[ChronicleClaw] DiffEdits 单位异常: " + e.Message); }
             }
+            FinishSpecialActors();
 
             // 亡者除名（死亡已有别的通道记）
             List<long> gone = new List<long>();
@@ -2707,6 +3166,28 @@ namespace ChronicleClaw
             catch (Exception e) { Debug.LogWarning("[ChronicleClaw] DiffGroups: " + e.Message); }
         }
 
+        /// <summary>王国编辑器（特质/国策容器）差分。王国特质会自然增减，
+        /// 所以只在王国编辑器打开前后短窗口内记录，避免把模拟事件误记为神的编辑。</summary>
+        static void DiffKingdomEdits()
+        {
+            if (!CatEnabled("edit")) return;
+            ScanOpenEditors();
+            bool active = EditorRecentlyOpen("kingdom", 20f);
+            IList list = GameBridge.GetList("kingdoms", "Kingdom");
+            if (list == null) return;
+            int guard = 0;
+            foreach (object item in list)
+            {
+                if (item == null || guard++ > 1000) break;
+                try
+                {
+                    if (!GameBridge.IsRealm(item)) continue;
+                    DiffGroupTraitsOf("kingdom", item, true, active, "edit", "kingdom_traits");
+                }
+                catch (Exception e) { Debug.LogWarning("[ChronicleClaw] DiffKingdomEdits: " + e.Message); }
+            }
+        }
+
         /// <summary>群体（宗教/文化/语言/氏族）自身内容的差分。
         /// 读口优先级：`ITraitsOwner.getTraits()`（活数据）→ 对象与 `data` 上的内容字段
         /// （`saved_traits` / `*traits*` / `decisions_assets` / `spells` / `rites`）。
@@ -2714,7 +3195,9 @@ namespace ChronicleClaw
         /// 成员（cities/kingdoms）与命名数据不扫，避免刷屏与遍历大列表。
         /// 新群体出现后 8 秒内「从无到有」当基线（游戏在建它），之后一律按神的手术记账。
         /// </summary>
-        static void DiffGroupTraitsOf(string kind, object item)
+        static void DiffGroupTraitsOf(string kind, object item,
+            bool editorGated = false, bool editorActive = false,
+            string emitCat = "group", string emitId = null)
         {
             try
             {
@@ -2743,7 +3226,12 @@ namespace ChronicleClaw
                         if (dv == null || ReferenceEquals(dv, item)) continue;
                         string dn;
                         try { dn = dv.GetType().Name; } catch { continue; }
-                        if (dn.IndexOf("Data", StringComparison.Ordinal) < 0) continue;
+                        bool interestingSource =
+                            dn.IndexOf("Data", StringComparison.Ordinal) >= 0 ||
+                            dn.IndexOf("TraitsContainer", StringComparison.Ordinal) >= 0 ||
+                            dn.IndexOf("DecisionContainer", StringComparison.Ordinal) >= 0 ||
+                            dn.IndexOf("SpellContainer", StringComparison.Ordinal) >= 0;
+                        if (!interestingSource) continue;
                         bool dup = false;
                         for (int i = 0; i < srcs.Count; i++) if (ReferenceEquals(srcs[i], dv)) { dup = true; break; }
                         if (!dup) srcs.Add(dv);
@@ -2769,7 +3257,8 @@ namespace ChronicleClaw
                 List<GroupDelta> deltas = new List<GroupDelta>();
                 if (liveEnum != null)
                 {
-                    GroupDelta d0 = DiffOneGroupList(kind, gid, item, gname, kind + ":" + gid + ":@traits", "@traits", liveEnum);
+                    GroupDelta d0 = DiffOneGroupList(kind, gid, item, gname, kind + ":" + gid + ":@traits", "@traits", liveEnum,
+                        editorGated, editorActive);
                     if (d0 != null) deltas.Add(d0);
                 }
 
@@ -2790,7 +3279,8 @@ namespace ChronicleClaw
                         IEnumerable tc = EnumerableOf(raw);
                         if (tc == null) continue;
                         string key = kind + ":" + gid + ":" + src.GetType().Name + ":" + tf.Name;
-                        GroupDelta d = DiffOneGroupList(kind, gid, item, gname, key, tf.Name, tc);
+                        GroupDelta d = DiffOneGroupList(kind, gid, item, gname, key, tf.Name, tc,
+                            editorGated, editorActive);
                         if (d != null) deltas.Add(d);
                     }
                 }
@@ -2816,8 +3306,8 @@ namespace ChronicleClaw
                     if (!_groupTraitSig.TryGetValue(key, out oldSig)) { _groupTraitSig[key] = sig; continue; }
                     if (sig == oldSig) continue;
                     _groupTraitSig[key] = sig;
-                    // BaseStats 变化只在群体带标记时入史；无标记只记日志
-                    if (!GroupMarked(kind, item))
+                    // BaseStats 变化只在群体带标记、或对应编辑器刚操作过时入史；其余只记日志
+                    if (!GroupMarked(kind, item) && !(editorGated && editorActive))
                     {
                         LogUnmarked(kind, key, "BaseStats 变化 old=" + oldSig.Substring(0, Math.Min(120, oldSig.Length)));
                         continue;
@@ -2825,7 +3315,7 @@ namespace ChronicleClaw
                     statsChanged = true;
                 }
 
-                EmitGroupEdit(kind, gname, deltas, statsChanged);
+                EmitGroupEdit(kind, gname, deltas, statsChanged, emitCat, emitId);
             }
             catch (Exception e) { LogUnmarked(kind, "grp-ex:" + e.GetType().Name, e.Message); }
         }
@@ -3014,7 +3504,8 @@ namespace ChronicleClaw
             public GroupDelta(string f) { Field = f; }
         }
 
-        static GroupDelta DiffOneGroupList(string kind, string gid, object item, string gname, string key, string fieldName, IEnumerable tc)
+        static GroupDelta DiffOneGroupList(string kind, string gid, object item, string gname, string key, string fieldName, IEnumerable tc,
+            bool editorGated = false, bool editorActive = false)
         {
             try
             {
@@ -3069,6 +3560,13 @@ namespace ChronicleClaw
                 if (fresh && inGrace) return null;
                 if (inGrace && string.IsNullOrEmpty(oldSig)) return null;
 
+                // 王国特质会随游戏内事件自然增减；只有王国编辑器窗口刚操作过，或带编辑器标记时才落笔。
+                if (editorGated && !editorActive && !marked)
+                {
+                    LogUnmarked(kind, key, fieldName + " 非编辑器窗口变化 +[" + DiffBrief(oldSig, sig, true) + "] -[" + DiffBrief(oldSig, sig, false) + "]");
+                    return null;
+                }
+
                 if (!marked && !contentField)
                 {
                     LogUnmarked(kind, key, fieldName + " 变化 +[" + DiffBrief(oldSig, sig, true) + "] -[" + DiffBrief(oldSig, sig, false) + "]");
@@ -3093,10 +3591,11 @@ namespace ChronicleClaw
         /// <summary>把一次群体差分收集到的所有变化合成**一句**：
         /// 「神改写 宗教「Naism」，定「施肥中」为教义，授「spawn_vegetation」之术，赋「神圣洞察」之性。」
         /// 按类别排序（教义→法术→仪式→特质），跨字段同名去重，每类最多列 8 项。</summary>
-        static void EmitGroupEdit(string kind, string gname, List<GroupDelta> deltas, bool stats)
+        static void EmitGroupEdit(string kind, string gname, List<GroupDelta> deltas, bool stats,
+            string emitCat = "group", string emitId = null)
         {
             if ((deltas == null || deltas.Count == 0) && !stats) return;
-            string label = GroupFields.ContainsKey(kind) ? GroupFields[kind] : kind;
+            string label = GroupLabel(kind);
             StringBuilder sb = new StringBuilder("神改写 ").Append(label).Append("「").Append(gname).Append("」");
             AppendCat(sb, deltas, 0, "，定", "，废", "为教义");
             AppendCat(sb, deltas, 1, "，授", "，收", "之术");
@@ -3104,7 +3603,15 @@ namespace ChronicleClaw
             AppendCat(sb, deltas, 3, "，赋", "，去", "之性");
             if (stats) sb.Append("，改其性分");
             sb.Append("。");
-            Emit("group", kind + "_traits", sb.ToString(), true);
+            Emit(string.IsNullOrEmpty(emitCat) ? "group" : emitCat,
+                 string.IsNullOrEmpty(emitId) ? kind + "_traits" : emitId,
+                 sb.ToString(), true);
+        }
+
+        static string GroupLabel(string kind)
+        {
+            if (kind == "kingdom") return "王国";
+            return GroupFields.ContainsKey(kind) ? GroupFields[kind] : kind;
         }
 
         /// <summary>字段 → 类别：0 教义（decisions）1 法术（spells）2 仪式（rites）3 特质/其余。</summary>
@@ -3772,6 +4279,7 @@ namespace ChronicleClaw
                     DiffFavorites();
                     DiffWars();
                     DiffGroups();
+                    DiffKingdomEdits();
                     CountGroupMembers();
                     int every = Math.Max(1, CfgInt("unit_scan_interval") / 2);
                     _unitTick++;
@@ -4943,7 +5451,21 @@ namespace ChronicleClaw
 
         // ---------- 值得记录生死的物种（玩家投放过的） ----------
 
-        static readonly HashSet<string> _notable = new HashSet<string>();
+        static readonly HashSet<string> _notable = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "crabzilla", "crab"
+        };
+
+        // 蟹斯拉这类唯一神造生物：物种计数受 unit_cap、瞬间消失/自爆清尸影响，
+        // 额外按 Actor id 跟踪存活，下一轮从存活表消失时必落一条。
+        static readonly HashSet<string> _specialDeathSpecies = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "crabzilla"
+        };
+        static readonly Dictionary<long, string> _specialSpecies = new Dictionary<long, string>();
+        static readonly Dictionary<long, string> _specialNames = new Dictionary<long, string>();
+        static readonly HashSet<long> _specialAlive = new HashSet<long>();
+        static readonly HashSet<long> _deathEmitted = new HashSet<long>();
 
         internal static void MarkNotable(string speciesId)
         {

@@ -22,7 +22,7 @@
 - 城市建毁、世界法则开关、神力施放
 - 灾变、神之编辑与群体教义变化
 
-记录按年月分卷成书，可搜索、可点条目把镜头跳到事件发生地，附带神鉴与导出。进入世界后按 **F9** 打开。
+记录按年月分卷成书，支持全文搜索；点一条记录，镜头就跳到事发地。另附神鉴与导出。进入世界后按 **F9** 打开。
 
 ### 名字：ChronicleClaw = chronicle + claw
 
@@ -36,25 +36,25 @@
 
 ### 特性
 
-- **分卷编年史**：按纪元与百年成卷，长纪元自动拆卷；首次安装会补录此前历史，缺卷附说明。
-- **结构化事件**：每条事件带实体 ID、坐标与模板，支持全文搜索，点击条目镜头跳到事件发生地。
+- **分卷编年史**：按纪元与百年成卷，长纪元自动拆卷；首次安装会补录此前历史，缺卷另附说明。
+- **结构化事件**：每条记录带实体 ID、坐标和模板，可全文搜索，点开即可把镜头移到事发地。
 - **神鉴**：王国、城市、群体、人物四类档案，另有人物志。
-- **可配置**：五组设置，全局与本世界两级覆盖；底栏有「恢复初始设置」，点两次确认即可回到默认（不动已写下的史书）。
-- **归档 / 抹除 / 导出**：三步确认的抹除，导出 `md` / `txt` / `jsonl`。
-- **不丢历史**：`events.jsonl` 仅追加、异步刷写 + WAL，崩溃后可恢复。
-- **三语一键切换**：中文 / English / Русский，首次运行跟随游戏语言。
+- **可配置**：五组设置，分全局与本世界两级；底栏「恢复初始设置」点两次确认后生效，已写下的史书不受影响。
+- **归档 / 抹除 / 导出**：抹除需三次确认；可导出 `md` / `txt` / `jsonl`。
+- **不丢历史**：`events.jsonl` 只追加、不改写；异步刷盘并带 WAL，崩溃后可恢复。
+- **三语切换**：中文 / English / Русский，首次运行跟随游戏语言。
 
 ### 语言
 
 WorldBox 作者 Maxim Karpenko 出生于俄罗斯，游戏原生支持俄语且俄语玩家众多，因此本 Mod 提供 **中文 / English / Русский**。
 
-游戏左侧「史钳」入口下方常驻一个 **Language: ZH / EN / RU** 按钮（书页页眉也有一个），点击按顺序循环切换，状态存于 `ChronicleClaws/lang.txt`。按钮直接写出 `Language:`，任何语言的玩家都能认出这是语言切换。
+游戏左侧「史钳」入口下方常驻一个 **Language: ZH / EN / RU** 按钮（书页页眉也有一个），点击按顺序循环切换，状态存于 `ChronicleClaws/lang.txt`。按钮带 `Language:` 字样，不懂中文的玩家也能认出。
 
-**首次运行会跟随你的游戏语言**：读取游戏自身的本地化文本，判断是中文、俄文还是其他拉丁字母语言（一律按英文），直接把书页开成对应语言。之后以你的手动选择为准，不再自动改动。
+**首次运行会跟随你的游戏语言**：读取游戏自身的本地化文本，判断游戏是中文、俄文还是其他拉丁字母语言（一律按英文处理），直接把书页开成对应语言。之后以手动选择为准，不再自动改动。
 
 - 每种语言覆盖全部界面文案、事件正文、月份、设置项、状态栏与导出文件。
-- **`events.jsonl` 与卷册始终保持中文原文**，切换语言绝不改写历史。
-- 窗口固定 840 宽（高 710），切换语言不再改变窗口大小；长文本按译文实测排布，不溢出。
+- **`events.jsonl` 与卷册始终保持中文原文**，切换语言不会改写已经写下的历史。
+- 窗口固定为 840×710，切换语言不会改变大小；长文本按译文实测宽度排布，不会溢出。
 
 ### 安装
 
@@ -118,7 +118,7 @@ Entries are written volume by volume and are fully searchable; clicking an entry
 | English | **ChronicleClaw** | chronicle + claw, both words spelled out in full |
 | Russian | **Хроноклешня** | хроно- (time, as in «хроника») + клешня (crab pincer) |
 
-> The previous name, `Chroniclaw`, was easily misread as "chronic law" because `claw` contains `law`. It is now **ChronicleClaw** — chronicle and claw written out in full, with no ambiguity. The Chinese name 史钳 is unchanged; the Russian name is refined from `Хроноклеш` to **`Хроноклешня`**, spelling out клешня (crab pincer) in full.
+> The previous name, `Chroniclaw`, was easily misread as "chronic law" because `claw` contains `law`. It is now **ChronicleClaw**: chronicle and claw written out in full, with no ambiguity. The Chinese name 史钳 is unchanged; the Russian name is refined from `Хроноклеш` to **`Хроноклешня`**, spelling out клешня (crab pincer) in full.
 
 ### Features
 
@@ -127,7 +127,7 @@ Entries are written volume by volume and are fully searchable; clicking an entry
 - **Gazetteer**: profiles for kingdoms, cities, groups and people, plus biographies.
 - **Configurable**: five groups of settings, with global and per-world overrides; "Restore defaults" at the bottom resets both after a second confirming click (the chronicle itself is untouched).
 - **Archive / erase / export**: three-step erase confirmation; export to `md` / `txt` / `jsonl`.
-- **History that survives**: append-only `events.jsonl`, async flushing with WAL and crash recovery.
+- **Crash-safe history**: append-only `events.jsonl`, async flushing with WAL and crash recovery.
 - **Three languages, one click**: Chinese / English / Russian; follows your game language on first run.
 
 ### Languages
@@ -137,7 +137,7 @@ WorldBox's creator Maxim Karpenko is Russian-born and the game natively supports
 A persistent **Language: ZH / EN / RU** button sits below the launcher and in the book header; it cycles through the languages and stores the choice in `ChronicleClaws/lang.txt`. On first run the book opens in your game's own language; afterwards your manual choice always wins.
 
 - Every interface string, event body, month name, setting, status line and export respects the selected language.
-- **`events.jsonl` and the volumes always keep the original Chinese text** — switching languages never rewrites history.
+- **`events.jsonl` and the volumes always keep the original Chinese text**; switching languages never rewrites history.
 - The window stays a fixed 840 wide (710 high) in every language, so switching language no longer resizes it; long labels are measured to fit without overflow.
 
 ### Installation
@@ -157,7 +157,7 @@ cp bin/Release/ChronicleClaw.dll <WorldBox>/Mods/ChronicleClaw/
 ```
 
 Requires the .NET SDK, targeting **.NET Framework 4.8** and C# 7.3.
-After rebuilding, fully exit and restart the game — NML only loads DLLs at startup.
+After rebuilding, fully exit and restart the game; NML only loads DLLs at startup.
 
 ### Structure
 

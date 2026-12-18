@@ -25,7 +25,7 @@ namespace ChronicleClaw
 
         // ---- 观感：底色纹理与面板样式（IMGUI 只有自绘才好看） ----
         // 1×1 纯色纹理做底，border=0，Unity 会直接拉伸填满；不用外部素材，避免路径依赖。
-        Texture2D _texOn, _texOff, _texHover, _texCard, _texCardOn, _texSubOn, _texSep, _texPanel;
+        Texture2D _texOn, _texOff, _texHover, _texCard, _texCardOn, _texSubOn, _texSep, _texPanel, _texDim;
         GUIStyle _navOn, _navOff, _subOn, _subOff, _chip, _card, _cardDim, _sep, _h2, _meta, _kvKey, _kvVal, _title, _field;
         GUIStyle _setBtn, _toggle, _clawText, _langBtn, _closeBtn;
         Texture2D _crab;               // 执笔蟹（Mods/ChronicleClaw/crab.png），缺失就退回 icon.png
@@ -39,6 +39,16 @@ namespace ChronicleClaw
         int _gsub = 0;         // 群体的四个子标签：氏族/宗教/文化/语言
         bool _gsubOpen = true; // 群体子标签是否展开（点「群 体」可收起）
         bool _cfgResetArm;     // 「恢复初始设置」二次确认中（防误点清空配置）
+
+        // ---- 设置槽位小窗 ----
+        bool _showProfiles;
+        Rect _profileRect = new Rect(-1f, -1f, 520f, 330f);
+        string _profileMsg = "";
+        string _dlgMode = "";   // "" / load / overwrite / rename / delete
+        int _dlgSlot = -1;
+        string _dlgInput = "";
+        string _dlgMsg = "";
+
         int _filter = -1;      // -1 全部 0 存续 1 已亡
         string _sel = "";      // 神鉴里选中的条目 id（打开「志」）
         bool _showArtifacts;   // 人物页底部「受神触碰者」是否展开
@@ -155,7 +165,7 @@ namespace ChronicleClaw
                         {
                             Vector3 m = Input.mousePosition;
                             Vector2 p = new Vector2(m.x, Screen.height - m.y);
-                            if (_rect.Contains(p) || _btn.Contains(p)) MarkWheel("input");
+                            if (IsPointOverBlockingUi(p)) MarkWheel("input");
                         }
                     }
                 }
@@ -196,6 +206,15 @@ namespace ChronicleClaw
             catch { }
         }
 
+        /// <summary>所有需要屏蔽游戏地图点击的 IMGUI 区域。设置槽位窗可能居中浮在主窗口外，必须单独算。</summary>
+        bool IsPointOverBlockingUi(Vector2 guiPoint)
+        {
+            if (_btn.Contains(guiPoint)) return true;
+            if (_show && _rect.Contains(guiPoint)) return true;
+            if (_showProfiles && _profileRect.width > 1f && _profileRect.Contains(guiPoint)) return true;
+            return false;
+        }
+
         /// <summary>悬停判定：IMGUI 不进 uGUI 的 EventSystem，游戏自己不知道我们盖住了地图。</summary>
         bool PointerOverOurUi()
         {
@@ -203,7 +222,7 @@ namespace ChronicleClaw
             {
                 Vector3 m = Input.mousePosition;
                 Vector2 p = new Vector2(m.x, Screen.height - m.y);   // Input 坐标系 y 朝上，GUI 朝下
-                return (_show && _rect.Contains(p)) || _btn.Contains(p);
+                return IsPointOverBlockingUi(p);
             }
             catch { return false; }
         }
@@ -421,12 +440,21 @@ namespace ChronicleClaw
                 if (_font != null) GUI.skin.font = _font;
                 // 标题留空：标题栏由 DrawWindow 自绘（配色统一 + 右上角 X），见 §21
                 _rect = GUILayout.Window(0x0C1A, _rect, DrawWindow, "");
+
+                if (_showProfiles)
+                {
+                    EnsureProfileRects();
+                    // 确认层必须画在同一个模态窗口内：再开第二层 GUI.ModalWindow 会让
+                    // 第一层窗口的按钮/输入在部分 Unity IMGUI 事件序列下收不到点击。
+                    _profileRect = GUI.ModalWindow(0x0C1B, _profileRect, DrawProfilesWindow, "");
+                }
+
                 GUI.skin.font = prev;
 
                 // 兜底：OnGUI 的 ScrollWheel 事件（有些输入路径下 Input.mouseScrollDelta 会滞后一帧）
                 Event ew = Event.current;
-                if (ew != null && ew.type == EventType.ScrollWheel && _show &&
-                    (_rect.Contains(ew.mousePosition) || _btn.Contains(ew.mousePosition)))
+                if (ew != null && ew.type == EventType.ScrollWheel &&
+                    IsPointOverBlockingUi(ew.mousePosition))
                     MarkWheel("gui");
 
                 Event e1 = Event.current;
@@ -734,6 +762,7 @@ namespace ChronicleClaw
         {
             if (_texPanel != null) return;
             _texPanel = SolidTex(new Color(0.12f, 0.10f, 0.08f, 0.94f));
+            if (_texDim == null) _texDim = SolidTex(new Color(0f, 0f, 0f, 0.58f));
             _texOn = RoundTex(new Color(0.82f, 0.70f, 0.45f, 1f));
             _texOff = RoundTex(new Color(0.21f, 0.18f, 0.14f, 0.92f));
             _texHover = RoundTex(new Color(0.36f, 0.31f, 0.23f, 0.98f));
@@ -925,6 +954,9 @@ namespace ChronicleClaw
                 _search = "";
                 _visCount = -1;
             }
+            float histDirW = Mathf.Max(_fs * 4.6f, TextW(_chip, I18n.T("历史目录")) + 12f);
+            if (L.Button("历史目录", _chip, GUILayout.Width(histDirW), GUILayout.Height(RowH(6))))
+                Chronicler.OpenHistoryFolder();
             GUILayout.EndHorizontal();
 
             RefreshSearchHits();
@@ -1409,7 +1441,7 @@ namespace ChronicleClaw
             if (rows.Count == 0 && kind == Registry.KindKingdom && _filter != 0 &&
                 Chronicler.DeadNames.Count > 0)
             {
-                L.Label("（此档早于活档案，只有旧亡国名录）", _meta);
+                L.Label("（旧档：早于活档案，只存亡国名录）", _meta);
                 for (int i = 0; i < Chronicler.DeadNames.Count; i++)
                     L.Label("· " + Chronicler.DeadNames[i], _meta);
                 return;
@@ -1420,8 +1452,8 @@ namespace ChronicleClaw
                 // 空页时把这条说明白，免得看着像坏了。
                 int all = kind == Registry.KindGroup ? Registry.CountAll(Registry.KindGroup) : 0;
                 if (all > 0)
-                    L.Label("此档未收录小群体（共 " + all +
-                                    " 个群体；只收曾任国教/氏族、被神改过或已消散者）。", _meta);
+                L.Label("此档未收录小群体（共 " + all +
+                        " 个；只收曾为国教/氏族、被神改过或已消散的）。", _meta);
                 else
                     L.Label(_filter == 0 ? "此世尚无存续的条目。"
                                   : _filter == 1 ? "尚无故去的条目。"
@@ -1562,7 +1594,7 @@ namespace ChronicleClaw
             List<Chronicler.Entry> chron = Chronicler.EntriesOf(r.id);
             GazeSection("编年（" + chron.Count + " 条）");
             if (chron.Count == 0)
-                L.Label("（无史条：该实体的事迹早于结构化记录，只在正文里）", _meta);
+                L.Label("（无条目：相关事迹只见于正文）", _meta);
             int show = Math.Min(chron.Count, 80);
             for (int i = 0; i < show; i++)
             {
@@ -1615,14 +1647,14 @@ namespace ChronicleClaw
                 GazeKV("登记缘由", b.reason);
                 if (!string.IsNullOrEmpty(b.kingdom)) GazeKV("所属", b.kingdom);
                 GazeKV("见于史", b.first >= 0
-                    ? "第 " + b.first.ToString("N0") + " 年 — 第 " +
+                    ? "第 " + b.first.ToString("N0") + "–" +
                       (b.last >= 0 ? b.last : b.first).ToString("N0") + " 年，历 " +
                       b.tenure.ToString("N0") + " 年"
                     : "年份不详");
                 if (b.title == "王")
                     GazeKV("在位", b.lastKing ? "亡国之主" : "约 " + b.tenure.ToString("N0") + " 年");
                 if (b.kills >= 0) GazeKV("击杀", b.kills.ToString("N0"));
-                GazeKV("结局", b.dead ? "终于第 " + b.death.ToString("N0") + " 年" : "今尚在世");
+                GazeKV("结局", b.dead ? "卒于第 " + b.death.ToString("N0") + " 年" : "今尚在世");
             }
 
             if (Chronicler.Artifacts.Count > 0)
@@ -1682,7 +1714,8 @@ namespace ChronicleClaw
             // 右栏定宽（扣掉左栏与间隔；内宽按窗口宽减 28px 余量，避免把 GUILayout.Window 撑大）
             float rightColW = Mathf.Max(240f, Mathf.Max(300f, _rect.width - 28f) - cfgW - 8f);
             float colW = Mathf.Max(200f, rightColW - 20f);
-            const float scopeW = 30f;
+            // 中文显示完整词；英/俄文用简称，宽度按当前语言三态最大值实测，避免俄文长词溢出。
+            float scopeW = ScopeButtonWidth();
 
             GUILayout.BeginVertical(GUILayout.Width(cfgW));
             for (int i = 0; i < Chronicler.CfgGroupNames.Length; i++)
@@ -1706,9 +1739,19 @@ namespace ChronicleClaw
             L.Label("状态：" + Chronicler.StatusLine() + " · 已录 " + Chronicler.Recorded + " 条", _meta, GUILayout.Width(colW));
             GUILayout.Space(6);
 
+            GUILayout.BeginHorizontal();
+            float profileW = Mathf.Max(150f, TextW(_setBtn, I18n.T("读取／保存设置")) + 24f);
+            if (L.Button("读取／保存设置", _setBtn, GUILayout.Width(profileW), GUILayout.Height(RowH(9))))
+                OpenProfiles();
+            GUILayout.EndHorizontal();
+            GUILayout.Space(6);
+
+            L.Label(ScopeHelpText(), _meta, GUILayout.Width(colW));
+            GUILayout.Space(6);
+
             if (_cfgGroup == 0)
             {
-                L.Label("记录类别（只停新条目，旧书不改）", _h1, GUILayout.Width(colW));
+                L.Label("记录类别（只影响新条目，旧书不改）", _h1, GUILayout.Width(colW));
                 // 类别开关两列排：每项 = 开关（图标+文字，实测宽）+ 作用域按钮；本行放不下就换行
                 int j = 0, nCat = Chronicler.CatKeys.Length;
                 while (j < nCat)
@@ -1836,8 +1879,264 @@ namespace ChronicleClaw
 
         static string ScopeMark(string key)
         {
-            string s = Chronicler.CfgScope(key);
-            return s == "本世界" ? "世" : s == "全局" ? "全" : "默";
+            return ScopeShort(Chronicler.CfgScope(key));
+        }
+
+        static string ScopeShort(string scope)
+        {
+            bool world = scope == "本世界";
+            bool global = scope == "全局";
+            if (I18n.Current == I18n.Lang.En)
+                return world ? "World" : global ? "Global" : "Def";
+            if (I18n.Current == I18n.Lang.Ru)
+                return world ? "Мир" : global ? "Глоб." : "Умолч.";
+            return world ? "本世界" : global ? "全局" : "默认";
+        }
+
+        float ScopeButtonWidth()
+        {
+            string[] all;
+            if (I18n.Current == I18n.Lang.En) all = new[] { "World", "Global", "Def" };
+            else if (I18n.Current == I18n.Lang.Ru) all = new[] { "Мир", "Глоб.", "Умолч." };
+            else all = new[] { "本世界", "全局", "默认" };
+
+            float w = _fs * 3.4f;
+            for (int i = 0; i < all.Length; i++)
+                w = Mathf.Max(w, TextW(_setBtn, all[i]) + 20f);
+            return w;
+        }
+
+        static string ScopeHelpText()
+        {
+            if (I18n.Current == I18n.Lang.En)
+                return "Tag = save location: Def is built-in, Global is shared by all worlds, World applies only here. " +
+                       "Priority: World > Global > Def. Only one value is active; click the tag to toggle this-world override.";
+            if (I18n.Current == I18n.Lang.Ru)
+                return "Метка = место сохранения: Умолч. — значение мода, Глоб. — для всех миров, Мир — только для этого мира. " +
+                       "Приоритет: Мир > Глоб. > Умолч. Активно одно значение; клик по метке включает/снимает override мира.";
+            return "右侧标签是设置的保存位置：默认＝内置值，全局＝所有世界共用，本世界＝只对当前世界生效。" +
+                   "优先级：本世界 ＞ 全局 ＞ 默认，每项只取一个生效值。" +
+                   "点标签可在本世界覆盖与全局/默认之间切换。";
+        }
+
+        // ---------- 设置槽位 ----------
+
+        void OpenProfiles()
+        {
+            _showProfiles = true;
+            _dlgMode = "";
+            _dlgSlot = -1;
+            _profileMsg = "";
+            _dlgMsg = "";
+            EnsureProfileRects();
+        }
+
+        void EnsureProfileRects()
+        {
+            float w = Mathf.Clamp(520f, 360f, Mathf.Max(360f, Screen.width - 40f));
+            float h = Mathf.Clamp(330f, 260f, Mathf.Max(260f, Screen.height - 40f));
+            if (_profileRect.x < 0f || _profileRect.y < 0f)
+                _profileRect = new Rect((Screen.width - w) * 0.5f, (Screen.height - h) * 0.42f, w, h);
+            _profileRect.width = w;
+            _profileRect.height = h;
+            _profileRect.x = Mathf.Clamp(_profileRect.x, 0f, Mathf.Max(0f, Screen.width - w));
+            _profileRect.y = Mathf.Clamp(_profileRect.y, 0f, Mathf.Max(0f, Screen.height - h));
+        }
+
+        void DrawProfilesWindow(int id)
+        {
+            EnsureStyles();
+            try { GUI.DrawTexture(new Rect(0f, 0f, _profileRect.width, _profileRect.height), _texPanel, ScaleMode.StretchToFill); } catch { }
+
+            bool dialogOpen = _dlgMode.Length > 0;
+            bool savedEnabled = GUI.enabled;
+            // 确认层打开时禁用下层所有控件。不能用全屏透明 Button 拦截点击：
+            // 它会先于确认卡片按钮处理鼠标事件，把“确定/取消/删除”全部吃掉。
+            GUI.enabled = !dialogOpen;
+
+            float titleH = RowH(16);
+            GUI.Label(new Rect(12f, 6f, _profileRect.width - 50f, titleH), I18n.T("读取／保存设置"), _h2);
+            Rect xR = new Rect(_profileRect.width - 32f, 5f, 26f, titleH - 4f);
+            if (GUI.Button(xR, "✕", _closeBtn))
+            {
+                _showProfiles = false;
+                _dlgMode = "";
+            }
+
+            GUILayout.BeginArea(new Rect(12f, titleH + 10f, _profileRect.width - 24f, _profileRect.height - titleH - 22f));
+            L.Label("三个槽位各存一份设置（全局＋本世界）；读取会覆盖尚未保存的更改。", _meta);
+            GUILayout.Space(8f);
+
+            for (int i = 0; i < Chronicler.SettingSlotCount; i++)
+            {
+                bool exists = Chronicler.SettingSlotExists(i);
+                string nm = exists ? Chronicler.SettingSlotName(i) : "空槽位";
+                GUILayout.BeginHorizontal();
+                L.Label((i + 1) + ". " + nm, _card, GUILayout.MinWidth(150f), GUILayout.ExpandWidth(true), GUILayout.Height(RowH(10)));
+
+                float bw = Mathf.Max(52f,
+                    Mathf.Max(TextW(_setBtn, I18n.T("读取")),
+                              Mathf.Max(TextW(_setBtn, I18n.T("保存")), TextW(_setBtn, I18n.T("删除")))) + 16f);
+                float renameW = Mathf.Max(52f, TextW(_setBtn, I18n.T("重命名")) + 16f);
+                if (L.Button("读取", _setBtn, GUILayout.Width(bw), GUILayout.Height(RowH(9))))
+                    AskDialog("load", i, "");
+                if (L.Button("保存", _setBtn, GUILayout.Width(bw), GUILayout.Height(RowH(9))))
+                {
+                    if (exists) AskDialog("overwrite", i, nm);
+                    else
+                    {
+                        bool ok = Chronicler.SaveSettingSlot(i, "方案 " + (i + 1));
+                        _profileMsg = ok ? "已保存到槽位 " + (i + 1) : "保存失败";
+                    }
+                }
+                if (L.Button("重命名", _setBtn, GUILayout.Width(renameW), GUILayout.Height(RowH(9))))
+                    AskDialog("rename", i, nm);
+                if (L.Button("删除", _setBtn, GUILayout.Width(bw), GUILayout.Height(RowH(9))))
+                    AskDialog("delete", i, nm);
+                GUILayout.EndHorizontal();
+                GUILayout.Space(5f);
+            }
+
+            GUILayout.FlexibleSpace();
+            if (string.IsNullOrEmpty(_dlgMode) && !string.IsNullOrEmpty(_profileMsg))
+                L.Label(_profileMsg, _meta);
+            GUILayout.EndArea();
+            GUI.enabled = savedEnabled;
+
+            if (dialogOpen) DrawProfileDialog();
+
+            if (!dialogOpen)
+                GUI.DragWindow(new Rect(0f, 0f, _profileRect.width - 40f, titleH + 4f));
+        }
+
+        void AskDialog(string mode, int slot, string input)
+        {
+            _dlgMode = mode;
+            _dlgSlot = slot;
+            _dlgInput = input ?? "";
+            _dlgMsg = "";
+        }
+
+        // 确认/输入层直接画在槽位窗口内。不要在这里再开 GUI.ModalWindow：
+        // 嵌套模态窗口会让外层按钮在部分 Unity 版本中看起来“点了没反应”。
+        void DrawProfileDialog()
+        {
+            EnsureStyles();
+
+            float pw = _profileRect.width;
+            float ph = _profileRect.height;
+            bool needInput = _dlgMode == "rename";
+            float w = Mathf.Min(430f, pw - 24f);
+            float h = needInput ? 224f : 196f;
+            Rect box = new Rect((pw - w) * 0.5f, Mathf.Max(18f, (ph - h) * 0.42f), w, h);
+
+            // 只画暗色遮罩，不放置会吞事件的全屏按钮；下层控件已通过 GUI.enabled=false 禁用。
+            GUI.DrawTexture(new Rect(0f, 0f, pw, ph), _texDim, ScaleMode.StretchToFill);
+            GUI.DrawTexture(box, _texPanel, ScaleMode.StretchToFill);
+
+            string title = "确认";
+            string body = "";
+            if (_dlgMode == "load")
+            {
+                title = "读取设置";
+                body = "确定读取槽位「" + Chronicler.SettingSlotName(_dlgSlot) + "」吗？当前未保存的设置会被覆盖。";
+            }
+            else if (_dlgMode == "overwrite")
+            {
+                title = "覆盖保存";
+                body = "槽位「" + _dlgInput + "」已有设置，确定覆盖吗？";
+            }
+            else if (_dlgMode == "rename")
+            {
+                title = "重命名槽位";
+                body = "请输入新的槽位名称：";
+            }
+            else if (_dlgMode == "delete")
+            {
+                title = "删除槽位";
+                body = "确定删除槽位「" + Chronicler.SettingSlotName(_dlgSlot) + "」吗？此操作不可撤销。";
+            }
+
+            float titleH = RowH(15);
+            GUI.Label(new Rect(box.x + 12f, box.y + 7f, box.width - 50f, titleH), title, _h2);
+            if (GUI.Button(new Rect(box.xMax - 32f, box.y + 6f, 26f, titleH - 2f), "✕", _closeBtn))
+                CloseDialog();
+
+            float contentH = box.height - titleH - 78f;
+            GUILayout.BeginArea(new Rect(box.x + 14f, box.y + titleH + 12f, box.width - 28f, contentH));
+            L.Label(body, _meta, GUILayout.Width(box.width - 32f));
+            if (needInput)
+            {
+                GUILayout.Space(8f);
+                _dlgInput = GUILayout.TextField(_dlgInput ?? "", _field,
+                    GUILayout.Width(box.width - 36f), GUILayout.Height(RowH(9)));
+            }
+            if (!string.IsNullOrEmpty(_dlgMsg))
+            {
+                GUILayout.Space(6f);
+                L.Label(_dlgMsg, _meta, GUILayout.Width(box.width - 32f));
+            }
+            GUILayout.EndArea();
+
+            string okText = _dlgMode == "delete" ? "删除" : "确定";
+            float btnW = Mathf.Max(76f,
+                Mathf.Max(TextW(_setBtn, I18n.T("取消")), TextW(_setBtn, I18n.T(okText))) + 20f);
+            float btnH = RowH(11);
+            float by = box.yMax - btnH - 14f;
+            if (GUI.Button(new Rect(box.xMax - btnW * 2 - 24f, by, btnW, btnH), I18n.T("取消"), _setBtn))
+                CloseDialog();
+
+            if (GUI.Button(new Rect(box.xMax - btnW - 12f, by, btnW, btnH), I18n.T(okText), _setBtn))
+                ConfirmDialog();
+        }
+
+        void CloseDialog()
+        {
+            _dlgMode = "";
+            _dlgSlot = -1;
+            _dlgInput = "";
+            _dlgMsg = "";
+        }
+
+        void ConfirmDialog()
+        {
+            int i = _dlgSlot;
+            bool ok;
+            if (_dlgMode == "load")
+            {
+                string msg;
+                ok = Chronicler.LoadSettingSlot(i, out msg);
+                _profileMsg = ok ? "已读取槽位 " + (i + 1) + (string.IsNullOrEmpty(msg) ? "" : "（" + msg + "）") : "读取失败：" + msg;
+                if (ok) CloseDialog();
+                else _dlgMsg = _profileMsg;
+            }
+            else if (_dlgMode == "overwrite")
+            {
+                ok = Chronicler.SaveSettingSlot(i, Chronicler.SettingSlotName(i));
+                _profileMsg = ok ? "已覆盖槽位 " + (i + 1) : "保存失败";
+                if (ok) CloseDialog();
+                else _dlgMsg = _profileMsg;
+            }
+            else if (_dlgMode == "rename")
+            {
+                if (string.IsNullOrWhiteSpace(_dlgInput))
+                {
+                    _dlgMsg = "名称不能为空。";
+                    return;
+                }
+                ok = Chronicler.RenameSettingSlot(i, _dlgInput.Trim());
+                _profileMsg = ok ? "已重命名槽位 " + (i + 1) : "重命名失败";
+                if (ok) CloseDialog();
+                else _dlgMsg = _profileMsg;
+            }
+            else if (_dlgMode == "delete")
+            {
+                ok = Chronicler.DeleteSettingSlot(i);
+                _profileMsg = ok ? "已删除槽位 " + (i + 1) : "删除失败";
+                if (ok) CloseDialog();
+                else _dlgMsg = _profileMsg;
+            }
+            else CloseDialog();
         }
 
         void OpenDir()

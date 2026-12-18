@@ -35,6 +35,10 @@
       <HintPath>$(WB)Mods\NML\NeoModLoader.dll</HintPath>
       <Private>false</Private>
     </Reference>
+    <Reference Include="0Harmony" Condition="Exists('$(WB)worldbox_Data\StreamingAssets\mods\NML\Assemblies\0Harmony.dll')">
+      <HintPath>$(WB)worldbox_Data\StreamingAssets\mods\NML\Assemblies\0Harmony.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
   </ItemGroup>
 
   <Target Name="Hint" BeforeTargets="Build" Condition="!Exists('$(WB)worldbox_Data\StreamingAssets\mods\NeoModLoader.dll') And !Exists('$(MSBuildThisFileDirectory)_check\lib\NeoModLoader.dll') And !Exists('$(WB)Mods\NML\NeoModLoader.dll')">
