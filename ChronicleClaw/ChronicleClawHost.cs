@@ -65,8 +65,11 @@ namespace ChronicleClaw
         int _pendingJump = -1;   // 点搜索结果后，下一次 Layout 把正文滚到这条
         GUIStyle _lineBtn;       // 正文条目按钮（外观像标签，点一下跳地图）
 
+        // 窗口默认/最小宽度：三语统一，切语言不再跳尺寸（以前中文 600、外文 770）
+        const float WinW = 840f;
+        const float WinH = 710f;
         Rect _btn = new Rect(-1f, -1f, 86f, 116f);
-        Rect _rect = new Rect(-1f, -1f, 580f, 640f);
+        Rect _rect = new Rect(-1f, -1f, WinW, WinH);
 
         bool _dragBtn, _moved;
         Vector2 _grab;
@@ -441,11 +444,10 @@ namespace ChronicleClaw
             if (_btn.x < 0f || _btn.y < 0f)
                 _btn = new Rect(22f, Screen.height * 0.5f - 58f, 86f, 116f);
 
-            // 外文（英文/俄文）比中文长 2-3 倍，窗口给宽一点，避免设置页/神鉴文字溢出
-            float minW = I18n.Current == I18n.Lang.Zh ? 600f : 770f;
+            // 窗口尺寸三语统一：切语言不再跳大小；外文靠自适应栏宽 + 折行防溢出
             if (_rect.x < 0f || _rect.y < 0f)
-                _rect = new Rect(Screen.width - minW - 20f, 72f, minW, 700f);
-            if (_rect.width < minW) _rect.width = minW;   // 旧 ui.json 的窄窗口自动撑宽
+                _rect = new Rect(Screen.width - WinW - 20f, 72f, WinW, WinH);
+            if (_rect.width < WinW) _rect.width = WinW;   // 旧 ui.json 的窄窗口自动撑到新默认宽
 
             // 旧 ui.json 存的是 54×68，升级后自动撑到能放下蟹+字
             _btn.width = Mathf.Max(_btn.width, 86f);
@@ -453,7 +455,8 @@ namespace ChronicleClaw
             _btn.x = Mathf.Clamp(_btn.x, 0f, Mathf.Max(0f, Screen.width - _btn.width));
             _btn.y = Mathf.Clamp(_btn.y, 0f, Mathf.Max(0f, Screen.height - _btn.height));
 
-            _rect.width = Mathf.Clamp(_rect.width, 600f, Mathf.Max(600f, Screen.width - 20f));
+            float maxW = Mathf.Max(560f, Screen.width - 20f);
+            _rect.width = Mathf.Clamp(_rect.width, Mathf.Min(WinW, maxW), maxW);
             _rect.height = Mathf.Clamp(_rect.height, 560f, Mathf.Max(560f, Screen.height - 20f));
             _rect.x = Mathf.Clamp(_rect.x, 0f, Mathf.Max(0f, Screen.width - _rect.width));
             _rect.y = Mathf.Clamp(_rect.y, 0f, Mathf.Max(0f, Screen.height - _rect.height));
@@ -685,10 +688,12 @@ namespace ChronicleClaw
         // 行高一律按字号算：写死 19/24 时把设置里的字号调大就会把字裁掉一半。
         float RowH(float extra) { return _fs + extra; }
 
-        /// <summary>设置项标签宽度：外文比中文长得多，给足空间否则文字被裁/溢出。</summary>
-        float LabelW(float zhUnits)
+        /// <summary>实测文字宽度：外文比中文长 2–3 倍，写死宽度会把按钮字撑出框
+        /// （俄文设置页的选项按钮、底部按钮都曾溢出/互相压字）。</summary>
+        float TextW(GUIStyle st, string s)
         {
-            return I18n.Current == I18n.Lang.Zh ? _fs * zhUnits : _fs * (zhUnits + 7f);
+            if (st == null || string.IsNullOrEmpty(s)) return 0f;
+            return st.CalcSize(new GUIContent(s)).x;
         }
 
         static Texture2D SolidTex(Color c)
@@ -774,6 +779,7 @@ namespace ChronicleClaw
 
                 _h1 = new GUIStyle(GUI.skin.label);
                 _h1.fontStyle = FontStyle.Bold;
+                _h1.wordWrap = true;
                 if (_font != null) _h1.font = _font;
 
                 // 正文条目做成「看起来像文字」的按钮：点得到、能跳地图，但不改变排版观感。
@@ -1228,7 +1234,26 @@ namespace ChronicleClaw
             GUILayout.BeginHorizontal();
 
             // ---- 左：目录 ----
+            // 目录栏宽按实际译文测量（俄文 Королевства/Религии 比中文长），避免按钮字被裁
             float navW = _fs * 9.6f;
+            string[] navLbls = { "王 国", "城 市", "群 体", "人 物" };
+            for (int i = 0; i < navLbls.Length; i++)
+                navW = Mathf.Max(navW, TextW(_navOn, "▸ " + I18n.T(navLbls[i] + "　0000")) + 30f);
+            for (int i = 0; i < GazeGroupNames.Length; i++)
+                navW = Mathf.Max(navW, TextW(_subOff, "▸ " + I18n.T(GazeGroupNames[i] + "　0000")) + _fs * 1.1f + 30f);
+
+            // 三个筛选片：按文字定宽，放不下就把目录栏撑宽（俄文长词曾压到隔壁「Пали」上）
+            string[] chipLbls = { "全部", "存续", "已亡" };
+            float[] chipW = new float[chipLbls.Length];
+            float chipsNeed = 8f;
+            for (int i = 0; i < chipLbls.Length; i++)
+            {
+                chipW[i] = Mathf.Max((navW - 8f) / 3f, TextW(_chip, I18n.T(chipLbls[i])) + 22f);
+                chipsNeed += chipW[i];
+            }
+            if (chipsNeed > navW) navW = chipsNeed;
+            navW = Mathf.Min(navW, _rect.width * 0.42f);   // 极端情况下别让目录栏挤掉正文区
+
             GUILayout.BeginVertical(GUILayout.Width(navW));
 
             GazeNav("王 国", Registry.CountOf(Registry.KindKingdom, -1), 0, navW);
@@ -1272,10 +1297,11 @@ namespace ChronicleClaw
                 GUILayout.Space(8);
                 // 三个状态并排，比一个「循环切换」的按钮直观
                 GUILayout.BeginHorizontal();
-                float cw = (navW - 8f) / 3f;
-                GazeChip("全部", -1, cw);
-                GazeChip("存续", 0, cw);
-                GazeChip("已亡", 1, cw);
+                GazeChip("全部", -1, chipW[0]);
+                GUILayout.Space(4f);
+                GazeChip("存续", 0, chipW[1]);
+                GUILayout.Space(4f);
+                GazeChip("已亡", 1, chipW[2]);
                 GUILayout.EndHorizontal();
             }
             GUILayout.Space(4);
@@ -1297,8 +1323,12 @@ namespace ChronicleClaw
             }
 
             GUILayout.Space(6);
-            GUILayout.BeginVertical();
-            _scrollBody = GUILayout.BeginScrollView(_scrollBody, GUILayout.ExpandHeight(true));
+            // 内宽留 28px 余量（窗口左右边距 ~11px/边）：定宽不得超过真实内宽，否则 GUILayout.Window 会把窗口越撑越大
+            float gazeRightW = Mathf.Max(240f, Mathf.Max(300f, _rect.width - 28f) - navW - 6f);
+            GUILayout.BeginVertical(GUILayout.Width(gazeRightW));
+            // 纵向滚动条常显：滚动条出现/消失不再改变可用宽度，折行标签在 Layout 与 Repaint 高度一致（否则会叠字）
+            _scrollBody = GUILayout.BeginScrollView(_scrollBody, false, true,
+                GUIStyle.none, GUI.skin.verticalScrollbar, GUIStyle.none, GUILayout.ExpandHeight(true));
 
             if (_gaze == 3) DrawBios();
             else if (!string.IsNullOrEmpty(_sel)) DrawChronicle(_sel);
@@ -1346,9 +1376,22 @@ namespace ChronicleClaw
         void GazeKV(string k, string v)
         {
             GUILayout.BeginHorizontal();
-            L.Label(k, _kvKey, GUILayout.Width(_fs * 4.8f));
+            L.Label(k, _kvKey, GUILayout.Width(KvKeyW()));
             L.Label(v, _kvVal);
             GUILayout.EndHorizontal();
+        }
+
+        // 属性名左列按全部可能用到的名字实测最宽者（外文名更长；固定 4.8 字宽会把英文/俄文属性名裁掉）
+        static readonly string[] KvKeyNames = {
+            "都邑", "今王", "末王", "辖城", "人口", "历代王", "王室氏族", "国教", "文化", "语言", "格言",
+            "所属", "归属变迁", "类别", "众", "内容", "地望", "身份", "登记缘由", "见于史", "在位", "击杀", "结局"
+        };
+        float KvKeyW()
+        {
+            float w = _fs * 4.8f;
+            for (int i = 0; i < KvKeyNames.Length; i++)
+                w = Mathf.Max(w, TextW(_kvKey, I18n.T(KvKeyNames[i])) + 10f);
+            return Mathf.Min(w, _fs * 14f);
         }
 
         void DrawGazeList()
@@ -1567,7 +1610,7 @@ namespace ChronicleClaw
             {
                 Chronicler.BioRow b = Chronicler.Bios[_bio];
                 GazeSection(b.name + " 传");
-                GazeKV("身份", b.title);
+                GazeKV("身份", b.title == "王" ? "君主" : b.title);
                 GazeKV("登记缘由", b.reason);
                 if (!string.IsNullOrEmpty(b.kingdom)) GazeKV("所属", b.kingdom);
                 GazeKV("见于史", b.first >= 0
@@ -1624,14 +1667,22 @@ namespace ChronicleClaw
         }
 
         // 设置：左分类 + 右内容（设计定稿 §11）
+        // 2026-12-18：左栏/按钮宽度全部按译文实测，右栏定宽 + 滚动条常显，修外文溢出与折行叠字。
         void DrawSettings()
         {
             GUILayout.BeginHorizontal();
 
-            // 外文分类名（如 Interface & chronicler）远长于中文，左栏加宽
-            float cfgW = I18n.Current == I18n.Lang.Zh
-                ? Mathf.Max(104f, _fs * 7.4f)
-                : Mathf.Max(182f, _fs * 13f);
+            // 左栏宽度按分组名实测（俄文 «Дополнительно и совместимость» 曾超出写死的 182px 被截断）
+            float cfgW = Mathf.Max(104f, _fs * 7.4f);
+            for (int i = 0; i < Chronicler.CfgGroupNames.Length; i++)
+                cfgW = Mathf.Max(cfgW, TextW(_navOn, "▸ " + I18n.T(Chronicler.CfgGroupNames[i])) + _fs * 1.2f + 8f);
+            cfgW = Mathf.Clamp(cfgW, 104f, 280f);
+
+            // 右栏定宽（扣掉左栏与间隔；内宽按窗口宽减 28px 余量，避免把 GUILayout.Window 撑大）
+            float rightColW = Mathf.Max(240f, Mathf.Max(300f, _rect.width - 28f) - cfgW - 8f);
+            float colW = Mathf.Max(200f, rightColW - 20f);
+            const float scopeW = 30f;
+
             GUILayout.BeginVertical(GUILayout.Width(cfgW));
             for (int i = 0; i < Chronicler.CfgGroupNames.Length; i++)
             {
@@ -1644,32 +1695,46 @@ namespace ChronicleClaw
             GUILayout.EndVertical();
             GUILayout.Space(8f);   // 左右栏间隔，避免外文长标签压到右栏
 
-            GUILayout.BeginVertical();
-            _scrollBody = GUILayout.BeginScrollView(_scrollBody, GUILayout.ExpandHeight(true));
-            L.Label("世界：" + (string.IsNullOrEmpty(GameBridge.WorldName) ? "—" : GameBridge.WorldName), _meta);
+            GUILayout.BeginVertical(GUILayout.Width(rightColW));
+            // 纵向滚动条常显：宽度不再随条目多少变化，折行标签在 Layout / Repaint 高度一致（否则会叠字）
+            _scrollBody = GUILayout.BeginScrollView(_scrollBody, false, true,
+                GUIStyle.none, GUI.skin.verticalScrollbar, GUIStyle.none, GUILayout.ExpandHeight(true));
+            L.Label("世界：" + (string.IsNullOrEmpty(GameBridge.WorldName) ? "—" : GameBridge.WorldName), _meta, GUILayout.Width(colW));
             L.Label("时间：" + (GameBridge.Year < 0 ? "—" : "第 " + GameBridge.Year + " 年 ") +
-                            (GameBridge.Month >= 1 ? "第 " + GameBridge.Month + " 月" : ""), _meta);
-            L.Label("状态：" + Chronicler.StatusLine() + " · 已录 " + Chronicler.Recorded + " 条", _meta);
+                            (GameBridge.Month >= 1 ? "第 " + GameBridge.Month + " 月" : ""), _meta, GUILayout.Width(colW));
+            L.Label("状态：" + Chronicler.StatusLine() + " · 已录 " + Chronicler.Recorded + " 条", _meta, GUILayout.Width(colW));
             GUILayout.Space(6);
 
             if (_cfgGroup == 0)
             {
-                L.Label("记录类别（只停新条目，旧书不改）", _h1);
-                for (int i = 0; i < Chronicler.CatKeys.Length; i += 2)
+                L.Label("记录类别（只停新条目，旧书不改）", _h1, GUILayout.Width(colW));
+                // 类别开关两列排：每项 = 开关（图标+文字，实测宽）+ 作用域按钮；本行放不下就换行
+                int j = 0, nCat = Chronicler.CatKeys.Length;
+                while (j < nCat)
                 {
                     GUILayout.BeginHorizontal();
-                    for (int j = i; j < i + 2 && j < Chronicler.CatKeys.Length; j++)
+                    float used = 0f;
+                    for (int col = 0; col < 2 && j < nCat; )
                     {
                         string key = Chronicler.CatKeys[j];
+                        string label = Chronicler.CatLabels[j];
+                        float tw = Mathf.Max(_fs * 5f, TextW(_toggle, I18n.T(" " + label)) + 26f);
+                        tw = Mathf.Min(tw, Mathf.Max(_fs * 5f, colW - scopeW - 10f));
+                        float need = tw + scopeW + 4f;
+                        if (used > 0f && used + need > colW - 4f) break;
                         bool on = Chronicler.CatEnabled(key);
-                        bool now = L.Toggle(on, " " + Chronicler.CatLabels[j], _toggle, GUILayout.Height(RowH(6)));
+                        bool now = L.Toggle(on, " " + label, _toggle, GUILayout.Width(tw), GUILayout.Height(RowH(6)));
                         if (now != on) Chronicler.SetCatEnabled(key, now);
-                        if (L.Button(ScopeMark(key), _setBtn, GUILayout.Width(34), GUILayout.Height(RowH(6))))
+                        if (L.Button(ScopeMark(key), _setBtn, GUILayout.Width(scopeW), GUILayout.Height(RowH(6))))
                             Chronicler.ToggleCfgScope(key);
+                        used += need;
+                        j++;
+                        col++;
                     }
                     GUILayout.EndHorizontal();
                 }
-                if (L.Button("全部开启", _setBtn, GUILayout.Width(90), GUILayout.Height(RowH(8))))
+                float allW = Mathf.Max(72f, TextW(_setBtn, I18n.T("全部开启")) + 20f);
+                if (L.Button("全部开启", _setBtn, GUILayout.Width(allW), GUILayout.Height(RowH(8))))
                     for (int i = 0; i < Chronicler.CatKeys.Length; i++)
                         Chronicler.SetCatEnabled(Chronicler.CatKeys[i], true);
             }
@@ -1681,13 +1746,18 @@ namespace ChronicleClaw
                 GUILayout.BeginHorizontal();
                 if (d.Kind == Chronicler.CfgKind.Bool)
                 {
+                    string bt = " " + d.Label;
+                    float tw = Mathf.Max(_fs * 5f, TextW(_toggle, I18n.T(bt)) + 26f);
+                    tw = Mathf.Min(tw, Mathf.Max(_fs * 5f, colW - scopeW - 12f));
                     bool on = Chronicler.CfgBool(d.Key);
-                    bool now = L.Toggle(on, " " + d.Label, _toggle, GUILayout.Height(RowH(6)));
+                    bool now = L.Toggle(on, bt, _toggle, GUILayout.Width(tw), GUILayout.Height(RowH(6)));
                     if (now != on) Chronicler.SetCfg(d.Key, now ? "true" : "false", false);
                 }
                 else if (d.Kind == Chronicler.CfgKind.Int)
                 {
-                    L.Label(d.Label + "：" + Chronicler.CfgInt(d.Key), _meta, GUILayout.Width(LabelW(13f)));
+                    string it = d.Label + "：" + Chronicler.CfgInt(d.Key);
+                    float lw = Mathf.Min(TextW(_meta, I18n.T(it)) + 8f, Mathf.Max(_fs * 6f, colW - 2f * 30f - scopeW - 24f));
+                    L.Label(it, _meta, GUILayout.Width(lw));
                     if (L.Button("−", _setBtn, GUILayout.Width(30), GUILayout.Height(RowH(6))))
                         Chronicler.SetCfg(d.Key, (Chronicler.CfgInt(d.Key) - 1).ToString(), false);
                     if (L.Button("＋", _setBtn, GUILayout.Width(30), GUILayout.Height(RowH(6))))
@@ -1695,32 +1765,57 @@ namespace ChronicleClaw
                 }
                 else if (d.Key == "archive_manage")
                 {
-                    L.Label("编年史管理：", _meta, GUILayout.Width(LabelW(13f)));
-                    if (L.Button("导出", _setBtn, GUILayout.Width(60), GUILayout.Height(RowH(8)))) Chronicler.ExportCurrent();
-                    if (L.Button("归档", _setBtn, GUILayout.Width(60), GUILayout.Height(RowH(8)))) Chronicler.ArchiveCurrent();
-                    if (L.Button(Chronicler.DiscardHint(), _setBtn, GUILayout.Width(110), GUILayout.Height(RowH(8)))) Chronicler.DiscardCurrent();
+                    string dB = I18n.T("导出"), aB = I18n.T("归档"), dH = Chronicler.DiscardHint();
+                    float bwE = Mathf.Max(56f, TextW(_setBtn, dB) + 18f);
+                    float bwA = Mathf.Max(56f, TextW(_setBtn, aB) + 18f);
+                    float bwD = Mathf.Max(88f, TextW(_setBtn, I18n.T(dH)) + 18f);
+                    float mw = Mathf.Clamp(TextW(_meta, I18n.T("编年史管理：")) + 8f, 60f,
+                                           Mathf.Max(60f, colW - bwE - bwA - bwD - scopeW - 24f));
+                    L.Label("编年史管理：", _meta, GUILayout.Width(mw));
+                    if (L.Button("导出", _setBtn, GUILayout.Width(bwE), GUILayout.Height(RowH(8)))) Chronicler.ExportCurrent();
+                    if (L.Button("归档", _setBtn, GUILayout.Width(bwA), GUILayout.Height(RowH(8)))) Chronicler.ArchiveCurrent();
+                    if (L.Button(dH, _setBtn, GUILayout.Width(bwD), GUILayout.Height(RowH(8)))) Chronicler.DiscardCurrent();
                 }
                 else if (d.Options != null && d.Options.Length > 0)
                 {
-                    if (L.Button(d.Label + "：" + Chronicler.CfgText(d.Key) + "（点一下换）", _setBtn, GUILayout.Width(LabelW(15f)), GUILayout.Height(RowH(8))))
+                    string ot = d.Label + "：" + Chronicler.CfgText(d.Key) + "（点一下换）";
+                    float bw = Mathf.Min(colW - scopeW - 12f, Mathf.Max(_fs * 8f, TextW(_setBtn, I18n.T(ot)) + 22f));
+                    if (L.Button(ot, _setBtn, GUILayout.Width(bw), GUILayout.Height(RowH(8))))
                     {
                         string scope;
                         Chronicler.CfgOptionNext(d.Key, out scope);
                     }
                 }
-                else L.Label(d.Label + "：" + Chronicler.CfgText(d.Key), _meta, GUILayout.Width(LabelW(15f)));
-                if (L.Button(ScopeMark(d.Key), _setBtn, GUILayout.Width(34), GUILayout.Height(RowH(6)))) Chronicler.ToggleCfgScope(d.Key);
+                else
+                {
+                    string pt = d.Label + "：" + Chronicler.CfgText(d.Key);
+                    float lw = Mathf.Min(TextW(_meta, I18n.T(pt)) + 8f, Mathf.Max(_fs * 6f, colW - scopeW - 14f));
+                    L.Label(pt, _meta, GUILayout.Width(lw));
+                }
+                if (L.Button(ScopeMark(d.Key), _setBtn, GUILayout.Width(scopeW), GUILayout.Height(RowH(6)))) Chronicler.ToggleCfgScope(d.Key);
                 GUILayout.EndHorizontal();
             }
 
             GUILayout.Space(8);
-            L.Label("体检：" + Chronicler.ProbeLine(), _meta);
+            L.Label("体检：" + Chronicler.ProbeLine(), _meta, GUILayout.Width(colW));
+            // 底部按钮：宽度按译文实测，放不下就换行（俄文长按钮曾互相压字）
+            string[] actLbls = { "立即刷写", "打开目录", "自检", "复位", "导出清单" };
             GUILayout.BeginHorizontal();
-            if (L.Button("立即刷写", _setBtn, GUILayout.Width(84), GUILayout.Height(RowH(8)))) Chronicler.Flush();
-            if (L.Button("打开目录", _setBtn, GUILayout.Width(84), GUILayout.Height(RowH(8)))) OpenDir();
-            if (L.Button("自检", _setBtn, GUILayout.Width(60), GUILayout.Height(RowH(8)))) ReCheck();
-            if (L.Button("复位", _setBtn, GUILayout.Width(52), GUILayout.Height(RowH(8)))) ResetPos();
-            if (L.Button("导出清单", _setBtn, GUILayout.Width(84), GUILayout.Height(RowH(8)))) GameDumper.DumpAll();
+            float usedW = 0f;
+            for (int i = 0; i < actLbls.Length; i++)
+            {
+                float bw = Mathf.Max(52f, TextW(_setBtn, I18n.T(actLbls[i])) + 18f);
+                if (usedW > 0f && usedW + bw > colW) { GUILayout.EndHorizontal(); GUILayout.BeginHorizontal(); usedW = 0f; }
+                if (L.Button(actLbls[i], _setBtn, GUILayout.Width(bw), GUILayout.Height(RowH(8))))
+                {
+                    if (i == 0) Chronicler.Flush();
+                    else if (i == 1) OpenDir();
+                    else if (i == 2) ReCheck();
+                    else if (i == 3) ResetPos();
+                    else GameDumper.DumpAll();
+                }
+                usedW += bw + 4f;
+            }
             GUILayout.EndHorizontal();
             GUILayout.EndScrollView();
             GUILayout.EndVertical();
@@ -1758,7 +1853,7 @@ namespace ChronicleClaw
         void ResetPos()
         {
             _btn = new Rect(-1f, -1f, 86f, 116f);
-            _rect = new Rect(-1f, -1f, 580f, 640f);
+            _rect = new Rect(-1f, -1f, WinW, WinH);
             EnsureRects();
             SaveUi();
         }

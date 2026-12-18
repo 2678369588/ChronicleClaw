@@ -183,6 +183,7 @@ namespace ChronicleClaw
         static void BuildMap()
         {
             // === 带数字的句式：先跑，躲避「第 N 年」通用规则 ===
+            P(@"第\s*line_(\d+)\s*线\s*(\d[\d,]*)\s*条", "Line $1 · $2 entries", "Линия $1 · $2 записей");
             P(@"自第\s*(-?[\d,]+)\s*年起，史钳于此世执笔。", "Since Year $1, the Chronicle begins writing here.", "С года $1 Летопись начинает здесь писать.");
             P(@"上次异常中断，已恢复至第\s*(-?[\d,]+)\s*年（补回\s*(\d+)\s*条）", "Previous crash; recovered to Year $1 ($2 entries restored)", "Сбой в прошлый раз; восстановлено с года $1 ($2 записей восстановлено)");
             P(@"上次异常中断，已恢复至第\s*(-?[\d,]+)\s*年", "Previous crash; recovered to Year $1", "Сбой в прошлый раз; восстановлено с года $1");
@@ -206,8 +207,8 @@ namespace ChronicleClaw
             A("四季", "Seasons", "Времена года"); A("全月名", "Full month", "Полное название"); A("关", "Off", "Выкл");
 
             // === 页眉与导航 ===
-            A("史 钳", "ChronicleClaw", "Хроноклеш"); A("史钳", "ChronicleClaw", "Хроноклеш");
-            A("ChronicleClaw 史钳 · 世界编年史", "ChronicleClaw · World Chronicle", "Хроноклеш · Мировая хроника");
+            A("史 钳", "ChronicleClaw", "Хроноклешня"); A("史钳", "ChronicleClaw", "Хроноклешня");
+            A("ChronicleClaw 史钳 · 世界编年史", "ChronicleClaw · World Chronicle", "Хроноклешня · Мировая хроника");
             A("世界编年史", "World Chronicle", "Мировая хроника"); A("编年史", "Chronicle", "Хроника"); A("收起", "Hide", "Скрыть");
             A("世 界 史", "WORLD HISTORY", "ИСТОРИЯ МИРА"); A("神 鉴", "GAZETTEER", "СПРАВОЧНИК"); A("设 置", "SETTINGS", "НАСТРОЙКИ");
             A("王 国", "KINGDOMS", "КОРОЛЕВСТВА"); A("城 市", "CITIES", "ГОРОДА"); A("群 体", "GROUPS", "ГРУППЫ");
@@ -216,7 +217,7 @@ namespace ChronicleClaw
             A("王国", "Kingdom", "Королевство"); A("城市", "City", "Город"); A("群体", "Group", "Группа"); A("人物", "Person", "Персонаж");
             A("氏族", "Clan", "Клан"); A("宗教", "Religion", "Религия"); A("文化", "Culture", "Культура"); A("语言", "Language", "Язык");
             A("查", "Find", "Найти"); A("清", "Clear", "Очистить"); A("全 部", "All", "Все"); A("全 部", "All", "Все");
-            A("全部", "All", "Все"); A("存续", "Living", "Существующие"); A("已亡", "Fallen", "Пали"); A("已毁", "Ruined", "Разрушены");
+            A("全部", "All", "Все"); A("存续", "Living", "Живые"); A("已亡", "Fallen", "Пали"); A("已毁", "Ruined", "Разрушены");
             A("尚无卷", "No volumes yet", "Томов пока нет"); A("此卷尚无记载。", "Nothing recorded in this volume.", "В этом томе пока нет записей.");
             A("未开卷", "No world", "Мир не открыт"); A("条", " entries", " записей"); A("卷", "Volume", "Том");
             A("← 目录", "← Index", "← К оглавлению"); A("（收起）", "(collapse)", "(свернуть)"); A("（展开）", "(expand)", "(развернуть)");
@@ -255,7 +256,13 @@ namespace ChronicleClaw
             A("，历 ", ", spanning ", ", за "); A("王", " kings", " королей"); A("，末王 ", ", last king ", ", последний король ");
             A("尚无可立传之人。", "No one worthy of a biography yet.", "Пока нет достойных биографии.");
             A("卒于第 ", "Died in Year ", "Умер в году "); A("介绍", "Bio", "Биография"); A("缘：", "Reason: ", "Причина: ");
-            A("登记缘由", "Registered for", "Причина внесения"); A("起于第 ", "Began in Year ", "Началось в году ");
+            A("登记缘由", "Registered for", "Причина внесения");
+            // 人物志留白（2026-12-18）：属性名/缘由/身份此前没入词表，外文界面会露出中文
+            A("身份", "Role", "Статус"); A("结局", "Fate", "Исход"); A("见于史", "In the chronicle", "В хронике");
+            A("见于史 ", "In the chronicle ", "В хронике "); A("在位", "Reign", "Правление"); A("击杀", "Kills", "Убийства");
+            A("生灵", "Mortal", "Смертный"); A("继位", "Succession", "Наследование"); A("神降身", "Divine descent", "Сошествие бога");
+            A("神赐名", "Named by god", "Имя от бога"); A("神之圣痕", "Divine stigma", "Божественная стигма"); A("神垂青", "God's favor", "Отмечен богом");
+            A(" 传", " Biography", " — биография"); A("君主", "Monarch", "Монарх"); A("起于第 ", "Began in Year ", "Началось в году ");
             A("今尚在世", "still alive", "ещё жив"); A("在世", "alive", " жив"); A("在变", "changing", "изменяется");
             A("受神触碰者", "Touched by the god", "Затронутые богом"); A("另有受神触碰者 ", "Another ", "Ещё ");
             A("名人：在位年数", "Notables: reign years", "Знаменитости: годы правления"); A("名人：击杀数", "Notables: kills", "Знаменитости: убийства");
@@ -310,7 +317,7 @@ namespace ChronicleClaw
             A("正文字体", "Body font", "Шрифт текста"); A("雅黑", "YaHei", "YaHei"); A("黑体", "HeiTi", "HeiTi");
             A("正文字号", "Font size", "Размер шрифта"); A("条目跳转地图", "Entry jumps to map", "Переход к записи на карте");
             A("神力死亡阈值", "Power death threshold", "Порог смертей от силы"); A("战争规模下限", "Min war size", "Мин. размер войны");
-            A("风味占比上限（%）", "Flavor ratio cap (%)", "Лимит_detail (%)");
+            A("风味占比上限（%）", "Flavor ratio cap (%)", "Доля деталей (%)");
             A("日志校验间隔（秒）", "Log check interval (s)", "Интервал проверки журнала (с)");
             A("异步写盘", "Async writes", "Асинхронная запись"); A("同帧合并", "Same-frame merge", "Объединять в кадре");
             A("补录上限", "Backfill cap", "Лимит восстановления"); A("强同步 fsync", "Force fsync", "Принудительная синхронизация");
