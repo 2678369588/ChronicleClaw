@@ -307,6 +307,27 @@ namespace ChronicleClaw
 
         internal static void SetCatEnabled(string key, bool on) { SetCfg(key, on ? "true" : "false", false); }
 
+        /// <summary>恢复初始设置：清空全局 config.json 与本世界 settings.json，所有项回落到默认值（不动已写下的史书）。</summary>
+        internal static bool ResetAllCfg()
+        {
+            try
+            {
+                _globalCfg.Clear();
+                _worldCfg.Clear();
+                string gp = GlobalPath();
+                if (gp != null && File.Exists(gp)) File.Delete(gp);
+                string sp = SettingsPath();
+                if (sp != null && File.Exists(sp)) File.Delete(sp);
+                Debug.Log("[ChronicleClaw] 已恢复初始设置（config.json / settings.json 已清空）");
+                return true;
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning("[ChronicleClaw] ResetAllCfg: " + e.Message);
+                return false;
+            }
+        }
+
         static string GlobalPath()
         {
             return string.IsNullOrEmpty(RootDir) ? null : Path.Combine(RootDir, "config.json");

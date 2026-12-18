@@ -287,6 +287,7 @@ namespace ChronicleClaw
             A("归档", "Archive", "Архив"); A("抹除 ", "Erase ", "Удалить "); A("（再点一次确认）", "(click again to confirm)", "(нажмите ещё раз для подтверждения)");
             A("立即刷写", "Flush now", "Записать сейчас"); A("打开目录", "Open folder", "Открыть папку");
             A("自检", "Self-check", "Самопроверка"); A("复位", "Reset", "Сброс"); A("导出清单", "Dump lists", "Вывести списки");
+            A("恢复初始设置", "Restore defaults", "Сбросить настройки");
 
             // 设置项标签
             A("神力记录", "Power recording", "Запись сил"); A("阈值", "Threshold", "Порог"); A("全记", "All", "Все");

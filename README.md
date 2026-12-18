@@ -39,7 +39,7 @@
 - **分卷编年史**：按纪元与百年成卷，长纪元自动拆卷；首次安装会补录此前历史，缺卷附说明。
 - **结构化事件**：每条事件带实体 ID、坐标与模板，支持全文搜索，点击条目镜头跳到事件发生地。
 - **神鉴**：王国、城市、群体、人物四类档案，另有人物志。
-- **可配置**：五组设置，全局与本世界两级覆盖。
+- **可配置**：五组设置，全局与本世界两级覆盖；底栏有「恢复初始设置」，点两次确认即可回到默认（不动已写下的史书）。
 - **归档 / 抹除 / 导出**：三步确认的抹除，导出 `md` / `txt` / `jsonl`。
 - **不丢历史**：`events.jsonl` 仅追加、异步刷写 + WAL，崩溃后可恢复。
 - **三语一键切换**：中文 / English / Русский，首次运行跟随游戏语言。
@@ -54,7 +54,7 @@ WorldBox 作者 Maxim Karpenko 出生于俄罗斯，游戏原生支持俄语且�
 
 - 每种语言覆盖全部界面文案、事件正文、月份、设置项、状态栏与导出文件。
 - **`events.jsonl` 与卷册始终保持中文原文**，切换语言绝不改写历史。
-- 外文模式下窗口与面板自动加宽，避免长文本溢出。
+- 窗口固定 840 宽（高 710），切换语言不再改变窗口大小；长文本按译文实测排布，不溢出。
 
 ### 安装
 
@@ -125,7 +125,7 @@ Entries are written volume by volume and are fully searchable; clicking an entry
 - **Volumes by era**: chronicle volumes grouped by era and century, long eras split automatically; first install backfills earlier history and annotates gaps.
 - **Structured events**: entity IDs, coordinates and templates, full-text search, click-to-locate on the map.
 - **Gazetteer**: profiles for kingdoms, cities, groups and people, plus biographies.
-- **Configurable**: five groups of settings, with global and per-world overrides.
+- **Configurable**: five groups of settings, with global and per-world overrides; "Restore defaults" at the bottom resets both after a second confirming click (the chronicle itself is untouched).
 - **Archive / erase / export**: three-step erase confirmation; export to `md` / `txt` / `jsonl`.
 - **History that survives**: append-only `events.jsonl`, async flushing with WAL and crash recovery.
 - **Three languages, one click**: Chinese / English / Russian; follows your game language on first run.
@@ -138,7 +138,7 @@ A persistent **Language: ZH / EN / RU** button sits below the launcher and in th
 
 - Every interface string, event body, month name, setting, status line and export respects the selected language.
 - **`events.jsonl` and the volumes always keep the original Chinese text** — switching languages never rewrites history.
-- Windows and panels widen automatically in foreign-language modes to prevent text overflow.
+- The window stays a fixed 840 wide (710 high) in every language, so switching language no longer resizes it; long labels are measured to fit without overflow.
 
 ### Installation
 
@@ -209,7 +209,7 @@ No code or assets were copied from other mods. The repository contains no game b
 - **Тома по эпохам**: тома хроники группируются по эпохам и векам, длинные эпохи делятся автоматически; при первой установке восстанавливается и более ранняя история, пропуски помечаются примечаниями.
 - **Структурированные события**: у записей есть ID сущностей, координаты и шаблоны, работает полнотекстовый поиск, щелчок по записи показывает её место на карте.
 - **Справочник**: архивы королевств, городов, групп и персонажей, а также сборник биографий.
-- **Настраиваемость**: пять групп параметров, глобальный уровень и уровень отдельного мира.
+- **Настраиваемость**: пять групп параметров, глобальный уровень и уровень отдельного мира; внизу есть «Сбросить настройки» — второй клик подтверждает сброс к значениям по умолчанию (сама хроника не затрагивается).
 - **Архив / стирание / экспорт**: стирание с трёхшаговым подтверждением, экспорт в `md` / `txt` / `jsonl`.
 - **История не теряется**: `events.jsonl` только дополняется, асинхронная запись с WAL и восстановлением после сбоя.
 - **Три языка в один клик**: 中文 / English / Русский; при первом запуске язык берётся из игры.
@@ -222,7 +222,7 @@ No code or assets were copied from other mods. The repository contains no game b
 
 - От выбранного языка зависят все строки интерфейса, тексты событий, названия месяцев, настройки, строка состояния и экспорт.
 - **`events.jsonl` и тома всегда хранят исходный китайский текст** — переключение языка никогда не переписывает историю.
-- На иностранных языках окна и панели автоматически расширяются, чтобы текст не вылезал за края.
+- Окно имеет единую ширину 840 (высоту 710) для всех языков и не меняет размер при переключении; длинные подписи измеряются по тексту и не выходят за поля.
 
 ### Установка
 

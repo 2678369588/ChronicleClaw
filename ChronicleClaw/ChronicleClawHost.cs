@@ -38,6 +38,7 @@ namespace ChronicleClaw
         int _gaze = 0;         // 0 王国 1 城市 2 群体 3 人物
         int _gsub = 0;         // 群体的四个子标签：氏族/宗教/文化/语言
         bool _gsubOpen = true; // 群体子标签是否展开（点「群 体」可收起）
+        bool _cfgResetArm;     // 「恢复初始设置」二次确认中（防误点清空配置）
         int _filter = -1;      // -1 全部 0 存续 1 已亡
         string _sel = "";      // 神鉴里选中的条目 id（打开「志」）
         bool _showArtifacts;   // 人物页底部「受神触碰者」是否展开
@@ -1799,20 +1800,31 @@ namespace ChronicleClaw
             GUILayout.Space(8);
             L.Label("体检：" + Chronicler.ProbeLine(), _meta, GUILayout.Width(colW));
             // 底部按钮：宽度按译文实测，放不下就换行（俄文长按钮曾互相压字）
-            string[] actLbls = { "立即刷写", "打开目录", "自检", "复位", "导出清单" };
+            string[] actLbls = { "立即刷写", "打开目录", "自检", "复位", "导出清单",
+                                 _cfgResetArm ? "恢复初始设置（再点一次确认）" : "恢复初始设置" };
             GUILayout.BeginHorizontal();
             float usedW = 0f;
             for (int i = 0; i < actLbls.Length; i++)
             {
-                float bw = Mathf.Max(52f, TextW(_setBtn, I18n.T(actLbls[i])) + 18f);
+                // 宽度实测；「再点一次确认」时变长也不得超过右栏（俄文译文长）
+                float bw = Mathf.Min(colW, Mathf.Max(52f, TextW(_setBtn, I18n.T(actLbls[i])) + 18f));
                 if (usedW > 0f && usedW + bw > colW) { GUILayout.EndHorizontal(); GUILayout.BeginHorizontal(); usedW = 0f; }
                 if (L.Button(actLbls[i], _setBtn, GUILayout.Width(bw), GUILayout.Height(RowH(8))))
                 {
-                    if (i == 0) Chronicler.Flush();
-                    else if (i == 1) OpenDir();
-                    else if (i == 2) ReCheck();
-                    else if (i == 3) ResetPos();
-                    else GameDumper.DumpAll();
+                    if (i == 0) { _cfgResetArm = false; Chronicler.Flush(); }
+                    else if (i == 1) { _cfgResetArm = false; OpenDir(); }
+                    else if (i == 2) { _cfgResetArm = false; ReCheck(); }
+                    else if (i == 3) { _cfgResetArm = false; ResetPos(); }
+                    else if (i == 4) { _cfgResetArm = false; GameDumper.DumpAll(); }
+                    else if (i == 5)
+                    {
+                        if (!_cfgResetArm) _cfgResetArm = true;
+                        else
+                        {
+                            _cfgResetArm = false;
+                            Chronicler.ResetAllCfg();
+                        }
+                    }
                 }
                 usedW += bw + 4f;
             }
