@@ -5,11 +5,11 @@ using System.Reflection;
 using System.Text;
 using UnityEngine;
 
-namespace Chroniclaw
+namespace ChronicleClaw
 {
     /// <summary>
     /// 夜间自检：进世界后自动跑一次，把「每条记录通道到底通没通」写成一份人可读的报告，
-    /// 作者不用逐项试验，第二天看 Chroniclaws\_夜晚自检.md 即可。
+    /// 作者不用逐项试验，第二天看 ChronicleClaws\_夜晚自检.md 即可。
     /// </summary>
     internal static class SelfTest
     {
@@ -17,7 +17,7 @@ namespace Chroniclaw
         static float _timer;
         static float _beat;
 
-        /// <summary>诊断开关：Chroniclaws\_diag.on 存在时，每 3 秒往 Player.log 打一行心跳，方便无人值守排查。</summary>
+        /// <summary>诊断开关：ChronicleClaws\_diag.on 存在时，每 3 秒往 Player.log 打一行心跳，方便无人值守排查。</summary>
         // 走 Chronicler 的 5 秒缓存版：Tick 每帧都会进来，直接 File.Exists 是每帧一次系统调用
         static bool DiagOn() { return Chronicler.DiagOn(); }
 
@@ -36,7 +36,7 @@ namespace Chroniclaw
                 if (_beat >= 3f)
                 {
                     _beat = 0f;
-                    Debug.Log("[Chroniclaw] beat · 第 " + GameBridge.Year + " 年 · 线=" + Path.GetFileName(Chronicler.LineDir) +
+                    Debug.Log("[ChronicleClaw] beat · 第 " + GameBridge.Year + " 年 · 线=" + Path.GetFileName(Chronicler.LineDir) +
                               " · 计时=" + _timer.ToString("0.0") + "s · 钩=" + PowerHook.Hooked +
                               " · 条=" + Chronicler.Entries.Count);
                 }
@@ -44,7 +44,7 @@ namespace Chroniclaw
 
             if (_timer < 8f) return;
             _done = true;
-            try { Run(); } catch (Exception e) { Debug.LogWarning("[Chroniclaw] SelfTest: " + e.Message); }
+            try { Run(); } catch (Exception e) { Debug.LogWarning("[ChronicleClaw] SelfTest: " + e.Message); }
         }
 
         internal static void Reset() { _done = false; _timer = 0f; }
@@ -58,7 +58,7 @@ namespace Chroniclaw
             StringBuilder sb = new StringBuilder();
             var ci = System.Globalization.CultureInfo.InvariantCulture;
 
-            sb.AppendLine("# Chroniclaw 夜间自检");
+            sb.AppendLine("# ChronicleClaw 夜间自检");
             sb.AppendLine();
             sb.AppendLine("- 时间：" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
             sb.AppendLine("- 世界：" + GameBridge.WorldName);
@@ -166,7 +166,7 @@ namespace Chroniclaw
             }
 
             File.WriteAllText(Path.Combine(root, "_夜晚自检.md"), sb.ToString(), new UTF8Encoding(false));
-            Debug.Log("[Chroniclaw] 夜间自检已写出");
+            Debug.Log("[ChronicleClaw] 夜间自检已写出");
         }
 
         static string Ok(bool ok) { return ok ? "✓" : "✗"; }

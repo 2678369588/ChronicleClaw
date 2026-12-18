@@ -6,16 +6,16 @@ using System.Reflection;
 using System.Text.RegularExpressions;
 using UnityEngine;
 
-namespace Chroniclaw
+namespace ChronicleClaw
 {
     /// <summary>
     /// 宿主：常驻对象，负责轮询、左侧入口按钮与书页界面。
     /// 界面三栏：世界史（按卷/年）、神鉴（王国/城市/名录）、设置。
-    /// 按钮与面板可拖动，位置存 Chroniclaws\ui.json。
+    /// 按钮与面板可拖动，位置存 ChronicleClaws\ui.json。
     /// </summary>
-    internal class ChroniclawHost : MonoBehaviour
+    internal class ChronicleClawHost : MonoBehaviour
     {
-        internal static ChroniclawHost Instance;
+        internal static ChronicleClawHost Instance;
 
         bool _show;
         bool _autoShown;
@@ -28,7 +28,7 @@ namespace Chroniclaw
         Texture2D _texOn, _texOff, _texHover, _texCard, _texCardOn, _texSubOn, _texSep, _texPanel;
         GUIStyle _navOn, _navOff, _subOn, _subOff, _chip, _card, _cardDim, _sep, _h2, _meta, _kvKey, _kvVal, _title, _field;
         GUIStyle _setBtn, _toggle, _clawText, _langBtn, _closeBtn;
-        Texture2D _crab;               // 执笔蟹（Mods/Chroniclaw/crab.png），缺失就退回 icon.png
+        Texture2D _crab;               // 执笔蟹（Mods/ChronicleClaw/crab.png），缺失就退回 icon.png
         Texture2D _crabSmall;          // 小尺寸剪影版（crab_small.png）
         int _fs = 14;                  // 当前字号（EnsureStyles 每帧刷新，行高都按它算）
 
@@ -71,7 +71,7 @@ namespace Chroniclaw
         bool _dragBtn, _moved;
         Vector2 _grab;
 
-        Texture2D _icon;               // 史钳图标（96x96，来自 Mods/Chroniclaw/icon.png）
+        Texture2D _icon;               // 史钳图标（96x96，来自 Mods/ChronicleClaw/icon.png）
         float _iconLastTry;
 
         // ---- 滚轮缩放锁定（v3） ----
@@ -93,7 +93,7 @@ namespace Chroniclaw
             Instance = this;
             DontDestroyOnLoad(gameObject);
             try { _font = Font.CreateDynamicFontFromOSFont(new string[] { "Microsoft YaHei", "SimHei", "Noto Sans SC" }, 14); }
-            catch (Exception e) { UnityEngine.Debug.LogWarning("[Chroniclaw] font: " + e.Message); }
+            catch (Exception e) { UnityEngine.Debug.LogWarning("[ChronicleClaw] font: " + e.Message); }
 
             Chronicler.Init();
             // 语言在采集器之后立即初始化：RootDir 此时已确定，书页首帧按正确语言渲染
@@ -106,10 +106,10 @@ namespace Chroniclaw
         void LoadIcon()
         {
             string dir = "";
-            try { dir = Path.Combine(Path.GetDirectoryName(Application.dataPath.TrimEnd('\\', '/')), "Mods", "Chroniclaw"); }
+            try { dir = Path.Combine(Path.GetDirectoryName(Application.dataPath.TrimEnd('\\', '/')), "Mods", "ChronicleClaw"); }
             catch { return; }
             _icon = LoadTex(Path.Combine(dir, "icon.png"));
-            if (_icon == null) UnityEngine.Debug.LogWarning("[Chroniclaw] icon: 找不到 " + Path.Combine(dir, "icon.png"));
+            if (_icon == null) UnityEngine.Debug.LogWarning("[ChronicleClaw] icon: 找不到 " + Path.Combine(dir, "icon.png"));
             // 执笔蟹：界面内的形象（窗口页眉、卷首落款）。缺图不算错，按 icon 兜底。
             _crab = LoadTex(Path.Combine(dir, "crab.png"));
             if (_crab == null) _crab = _icon;
@@ -126,7 +126,7 @@ namespace Chroniclaw
                 Texture2D tex = new Texture2D(2, 2, TextureFormat.RGBA32, false);
                 return tex.LoadImage(File.ReadAllBytes(p)) ? tex : null;
             }
-            catch (Exception e) { UnityEngine.Debug.LogWarning("[Chroniclaw] tex " + p + ": " + e.Message); return null; }
+            catch (Exception e) { UnityEngine.Debug.LogWarning("[ChronicleClaw] tex " + p + ": " + e.Message); return null; }
         }
 
         void Update()
@@ -159,7 +159,7 @@ namespace Chroniclaw
 
                 if (!_autoShown && !string.IsNullOrEmpty(Chronicler.LineDir)) _autoShown = true;
             }
-            catch (Exception e) { UnityEngine.Debug.LogError("[Chroniclaw] Update: " + e); }
+            catch (Exception e) { UnityEngine.Debug.LogError("[ChronicleClaw] Update: " + e); }
         }
 
         void OnApplicationQuit() { SaveUi(); Chronicler.Shutdown(); }
@@ -239,7 +239,7 @@ namespace Chroniclaw
                         new Type[] { typeof(bool) }, null);
                     if (_pcOverUiFi == null)
                     {
-                        UnityEngine.Debug.LogWarning("[Chroniclaw] 输入拦截：PlayerControl 上没有 _is_pointer_over_ui_object，点击仍会穿透。");
+                        UnityEngine.Debug.LogWarning("[ChronicleClaw] 输入拦截：PlayerControl 上没有 _is_pointer_over_ui_object，点击仍会穿透。");
                         return;
                     }
                 }
@@ -269,12 +269,12 @@ namespace Chroniclaw
                         object r = (pc != null && _pcIsOverUi != null)
                             ? _pcIsOverUi.Invoke(pc, new object[] { true }) : null;
                         Vector3 mm = Input.mousePosition;
-                        UnityEngine.Debug.Log("[Chroniclaw] ui-block over=" + over +
+                        UnityEngine.Debug.Log("[ChronicleClaw] ui-block over=" + over +
                                               " gameIsOverUI=" + (r == null ? "?" : r.ToString()) +
                                               " input=(" + mm.x.ToString("0") + "," + mm.y.ToString("0") +
                                               ") rect=" + _rect);
                     }
-                    catch (Exception ex) { UnityEngine.Debug.LogWarning("[Chroniclaw] ui-block probe: " + ex.Message); }
+                    catch (Exception ex) { UnityEngine.Debug.LogWarning("[ChronicleClaw] ui-block probe: " + ex.Message); }
                 }
                 _uiOverLast = over;
             }
@@ -298,7 +298,7 @@ namespace Chroniclaw
                 if (_mcTargetFi == null)
                 {
                     // 极少数版本会碰不到这个字段，留一行日志便于排查，别再静默失败。
-                    UnityEngine.Debug.LogWarning("[Chroniclaw] 缩放锁定：MoveCamera 上没有 _target_zoom，滚轮锁定降级。");
+                    UnityEngine.Debug.LogWarning("[ChronicleClaw] 缩放锁定：MoveCamera 上没有 _target_zoom，滚轮锁定降级。");
                 }
             }
             return _mcInstFi != null && _mcCamFi != null && _mcTargetFi != null;
@@ -371,7 +371,7 @@ namespace Chroniclaw
                     Time.unscaledTime - _zoomPinLog > 1f)
                 {
                     _zoomPinLog = Time.unscaledTime;
-                    UnityEngine.Debug.Log("[Chroniclaw] wheel-lock(" + via + ") · events=" + _wheelEvents +
+                    UnityEngine.Debug.Log("[ChronicleClaw] wheel-lock(" + via + ") · events=" + _wheelEvents +
                                           " anchor=" + _zoomAnchor.ToString("0.##"));
                 }
             }
@@ -381,7 +381,7 @@ namespace Chroniclaw
         void OnGUI()
         {
             if (!_loaded) { LoadIcon(); LoadUi(); _loaded = true; }
-            // 诊断模式（Chroniclaws\_diag.on）默认停在神鉴：无人值守看界面时不用点鼠标。
+            // 诊断模式（ChronicleClaws\_diag.on）默认停在神鉴：无人值守看界面时不用点鼠标。
             // 主菜单那次 OnGUI 里 RootDir 还是空的，所以这里每次检查、只生效一次。
             if (!_diagTab && Chronicler.DiagOn())
             {
@@ -431,7 +431,7 @@ namespace Chroniclaw
                 // IMGUI 的事件跑在 Update 之后：这里再同步一次，本帧的点击就不会落到游戏那边。
                 SyncGamePointerBlock();
             }
-            catch (Exception ex) { UnityEngine.Debug.LogError("[Chroniclaw] OnGUI: " + ex); }
+            catch (Exception ex) { UnityEngine.Debug.LogError("[ChronicleClaw] OnGUI: " + ex); }
         }
 
         // ---------- 位置 ----------
@@ -484,7 +484,7 @@ namespace Chroniclaw
             string root = Chronicler.RootDir;
             if (string.IsNullOrEmpty(root))
             {
-                try { root = Path.Combine(Path.GetDirectoryName(Application.dataPath.TrimEnd('\\', '/')), "Chroniclaws"); }
+                try { root = Path.Combine(Path.GetDirectoryName(Application.dataPath.TrimEnd('\\', '/')), "ChronicleClaws"); }
                 catch { return null; }
             }
             Directory.CreateDirectory(root);
@@ -504,7 +504,7 @@ namespace Chroniclaw
                 _rect.width = GetI(s, "ww", _rect.width); _rect.height = GetI(s, "wh", _rect.height);
                 _show = GetI(s, "shown", 0) == 1;
             }
-            catch (Exception e) { UnityEngine.Debug.LogWarning("[Chroniclaw] LoadUi: " + e.Message); }
+            catch (Exception e) { UnityEngine.Debug.LogWarning("[ChronicleClaw] LoadUi: " + e.Message); }
         }
 
         static float GetI(string s, string key, float fallback)
@@ -632,7 +632,7 @@ namespace Chroniclaw
             {
                 // 标题文字
                 Rect titleR = new Rect(10f, 0f, _rect.width - 120f, tbH);
-                GUI.Label(titleR, I18n.T("Chroniclaw 史钳 · 世界编年史"), _h2);
+                GUI.Label(titleR, I18n.T("ChronicleClaw 史钳 · 世界编年史"), _h2);
                 // 右上角 X 关闭（绝对定位，压在最上层）
                 Rect xR = new Rect(_rect.width - 30f, 2f, 26f, tbH - 4f);
                 if (GUI.Button(xR, "✕", _closeBtn)) _show = false;
@@ -1740,7 +1740,7 @@ namespace Chroniclaw
                 string d = string.IsNullOrEmpty(Chronicler.LineDir) ? Chronicler.RootDir : Chronicler.LineDir;
                 if (Directory.Exists(d)) Process.Start("explorer.exe", d);
             }
-            catch (Exception e) { UnityEngine.Debug.LogWarning("[Chroniclaw] open dir: " + e.Message); }
+            catch (Exception e) { UnityEngine.Debug.LogWarning("[ChronicleClaw] open dir: " + e.Message); }
         }
 
         void ReCheck()
@@ -1752,7 +1752,7 @@ namespace Chroniclaw
                 File.AppendAllText(p, Environment.NewLine + "—— 手动自检 ——" + Environment.NewLine +
                                      GameBridge.Diagnostics() + Environment.NewLine);
             }
-            catch (Exception e) { UnityEngine.Debug.LogWarning("[Chroniclaw] recheck: " + e.Message); }
+            catch (Exception e) { UnityEngine.Debug.LogWarning("[ChronicleClaw] recheck: " + e.Message); }
         }
 
         void ResetPos()

@@ -2,7 +2,7 @@ using System;
 using NeoModLoader.api;
 using UnityEngine;
 
-namespace Chroniclaw
+namespace ChronicleClaw
 {
     /// <summary>
     /// NML 入口。NML 扫描本程序集，寻找 BasicMod&lt;T&gt; 的子类并实例化。
@@ -15,13 +15,13 @@ namespace Chroniclaw
         {
             try
             {
-                LogInfo("Chroniclaw 史钳 · 世界编年史 v0.1 载入");
+                LogInfo("ChronicleClaw 史钳 · 世界编年史 v0.1 载入");
 
-                if (ChroniclawHost.Instance == null)
+                if (ChronicleClawHost.Instance == null)
                 {
-                    GameObject host = new GameObject("ChroniclawHost");
+                    GameObject host = new GameObject("ChronicleClawHost");
                     UnityEngine.Object.DontDestroyOnLoad(host);
-                    host.AddComponent<ChroniclawHost>();
+                    host.AddComponent<ChronicleClawHost>();
                     LogInfo("独立宿主已建立。");
                 }
                 else LogInfo("宿主已存在，跳过重复创建。");

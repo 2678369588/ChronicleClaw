@@ -5,7 +5,7 @@ using System.Linq.Expressions;
 using System.Reflection;
 using UnityEngine;
 
-namespace Chroniclaw
+namespace ChronicleClaw
 {
     /// <summary>
     /// 神力钩子：给每个 GodPower 的 click_action / click_special_action 追加一个代理，
@@ -89,12 +89,12 @@ namespace Chroniclaw
 
                 List<object> powers = AllPowers();
                 for (int i = 0; i < powers.Count; i++) HookOne(powers[i]);
-                UnityEngine.Debug.Log("[Chroniclaw] 神力钩子已挂 " + Hooked + " 个（共 " + powers.Count + "）");
+                UnityEngine.Debug.Log("[ChronicleClaw] 神力钩子已挂 " + Hooked + " 个（共 " + powers.Count + "）");
             }
             catch (Exception e)
             {
                 LastError = e.GetType().Name + " " + e.Message;
-                UnityEngine.Debug.LogWarning("[Chroniclaw] PowerHook: " + e);
+                UnityEngine.Debug.LogWarning("[ChronicleClaw] PowerHook: " + e);
             }
         }
 
@@ -310,7 +310,7 @@ namespace Chroniclaw
 
                 Chronicler.EmitPower(name, id, where, brush);
             }
-            catch (Exception e) { UnityEngine.Debug.LogWarning("[Chroniclaw] PowerHandle: " + e.Message); }
+            catch (Exception e) { UnityEngine.Debug.LogWarning("[ChronicleClaw] PowerHandle: " + e.Message); }
         }
 
         /// <summary>神力 id（按对象缓存；动作第二参是 string 时以它为准）。</summary>

@@ -1,6 +1,6 @@
 """校验书页虚拟滚动的定位算法（不启动游戏）。
 
-复刻 ChroniclawHost.DrawBookBody / BuildBodyIndex 的算术：
+复刻 ChronicleClawHost.DrawBookBody / BuildBodyIndex 的算术：
 - 索引按「新→旧」排，累计偏移；
 - 二分找第一条底边越过视口顶部的记录；
 - 至少画一条，末尾用 Space 补齐到内容总高。

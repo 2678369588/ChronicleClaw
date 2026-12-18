@@ -7,7 +7,7 @@ using System.Text;
 using System.Threading;
 using UnityEngine;
 
-namespace Chroniclaw
+namespace ChronicleClaw
 {
     /// <summary>
     /// 采集 → 写入。
@@ -201,7 +201,7 @@ namespace Chroniclaw
             new SettingDef("month_precision","月精度",1,CfgKind.Enum,"全月名","全月名","四季","关"),
             new SettingDef("gap_note","缺卷保留",1,CfgKind.Bool,"true"),
 
-            new SettingDef("output_dir","编年史目录",2,CfgKind.Text,"Chroniclaws"),
+            new SettingDef("output_dir","编年史目录",2,CfgKind.Text,"ChronicleClaws"),
             new SettingDef("export_format","导出格式",2,CfgKind.Enum,"md+jsonl","md","md+jsonl","txt"),
             new SettingDef("autosave","自动保存",2,CfgKind.Enum,"成卷","成卷","定时","退出"),
             new SettingDef("autosave_interval","定时间隔（秒）",2,CfgKind.Int,"600"),
@@ -326,10 +326,10 @@ namespace Chroniclaw
                 if (gp != null && File.Exists(gp)) ReadCfg(File.ReadAllText(gp), _globalCfg);
                 string p = SettingsPath();
                 if (p != null && File.Exists(p)) ReadCfg(File.ReadAllText(p), _worldCfg);
-                Debug.Log("[Chroniclaw] 设置已载入 · 全局 " + _globalCfg.Count + " 项 · 本世界 " +
+                Debug.Log("[ChronicleClaw] 设置已载入 · 全局 " + _globalCfg.Count + " 项 · 本世界 " +
                           _worldCfg.Count + " 项 · 关闭 " + DisabledCatList());
             }
-            catch (Exception e) { Debug.LogWarning("[Chroniclaw] LoadSettings: " + e.Message); }
+            catch (Exception e) { Debug.LogWarning("[ChronicleClaw] LoadSettings: " + e.Message); }
         }
 
         static void ReadCfg(string s, Dictionary<string, string> into)
@@ -368,7 +368,7 @@ namespace Chroniclaw
                 sb.Append("}");
                 File.WriteAllText(path, sb.ToString(), Encoding.UTF8);
             }
-            catch (Exception e) { Debug.LogWarning("[Chroniclaw] 写配置失败: " + e.Message); }
+            catch (Exception e) { Debug.LogWarning("[ChronicleClaw] 写配置失败: " + e.Message); }
         }
 
         static string DisabledCatList()
@@ -412,7 +412,7 @@ namespace Chroniclaw
             try
             {
                 string gameRoot = Path.GetDirectoryName(Application.dataPath.TrimEnd('\\', '/'));
-                RootDir = Path.Combine(gameRoot, "Chroniclaws");
+                RootDir = Path.Combine(gameRoot, "ChronicleClaws");
                 Directory.CreateDirectory(RootDir);
 
                 // 异常中断提示：正常退出会删掉 _running；还在就说明上次没走 Shutdown。
@@ -453,7 +453,7 @@ namespace Chroniclaw
                     _lineIndex++;
                     LineDir = Path.Combine(WorldDir, "line_" + _lineIndex.ToString("00"));
                     _forceNewLine = false;
-                    Debug.Log("[Chroniclaw] 换档另起 " + LineDir + " · dna=" + GameBridge.LifeDna);
+                    Debug.Log("[ChronicleClaw] 换档另起 " + LineDir + " · dna=" + GameBridge.LifeDna);
                 }
                 Directory.CreateDirectory(LineDir);
                 OpenFiles();
@@ -467,7 +467,7 @@ namespace Chroniclaw
                 _maxYear = LastYear(Path.Combine(LineDir, "events.jsonl"));
                 if (GameBridge.Year > _maxYear) _maxYear = GameBridge.Year;
                 _rewindLogged = false;
-                Debug.Log("[Chroniclaw] Init _maxYear=" + _maxYear + " · year=" + GameBridge.Year + " · " + LineDir);
+                Debug.Log("[ChronicleClaw] Init _maxYear=" + _maxYear + " · year=" + GameBridge.Year + " · " + LineDir);
                 _curWorld = GameBridge.WorldName;
                 _curDna = GameBridge.LifeDna;
                 if (_crashNote.StartsWith("上次异常中断", StringComparison.Ordinal) && GameBridge.Year >= 0)
@@ -482,13 +482,13 @@ namespace Chroniclaw
                 PowerHook.Install();
 
                 LastMessage = "记录中 · " + world + " · line_" + _lineIndex.ToString("00");
-                Debug.Log("[Chroniclaw] Init OK · " + world + " · line_" + _lineIndex.ToString("00") +
+                Debug.Log("[ChronicleClaw] Init OK · " + world + " · line_" + _lineIndex.ToString("00") +
                           " · 第 " + GameBridge.Year + " 年 · dna=" + GameBridge.LifeDna);
             }
             catch (Exception e)
             {
                 LastMessage = "初始化失败：" + e.Message;
-                Debug.LogError("[Chroniclaw] Init: " + e);
+                Debug.LogError("[ChronicleClaw] Init: " + e);
             }
         }
 
@@ -533,7 +533,7 @@ namespace Chroniclaw
 
             WriteMeta("line_" + (_lineIndex - 1).ToString("00"),
                       "读档回退 " + prev + " → " + GameBridge.Year);
-            Debug.Log("[Chroniclaw] Branch " + why + " → line_" + _lineIndex.ToString("00") +
+            Debug.Log("[ChronicleClaw] Branch " + why + " → line_" + _lineIndex.ToString("00") +
                       "（" + prev + " → " + GameBridge.Year + "）");
             OpenFiles();
             // 另起一线后，书页要把**所有线**重新并进来。
@@ -587,7 +587,7 @@ namespace Chroniclaw
                 sb.Append(",\"created\":\"").Append(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")).Append("\"}");
                 File.WriteAllText(p, sb.ToString(), Encoding.UTF8);
             }
-            catch (Exception e) { Debug.LogWarning("[Chroniclaw] world.json: " + e.Message); }
+            catch (Exception e) { Debug.LogWarning("[ChronicleClaw] world.json: " + e.Message); }
         }
 
         static string JsonNames(List<string> xs)
@@ -650,11 +650,11 @@ namespace Chroniclaw
                 Directory.CreateDirectory(parent);
                 string dest = Path.Combine(parent, Sanitize(GameBridge.WorldName) + "_" + DateTime.Now.ToString("yyyyMMdd_HHmmss"));
                 Directory.Move(WorldDir, dest);
-                Debug.Log("[Chroniclaw] 已归档 → " + dest);
+                Debug.Log("[ChronicleClaw] 已归档 → " + dest);
                 LastMessage = "已归档 · " + Path.GetFileName(dest);
                 Restart();
             }
-            catch (Exception e) { Debug.LogWarning("[Chroniclaw] 归档失败: " + e.Message); }
+            catch (Exception e) { Debug.LogWarning("[ChronicleClaw] 归档失败: " + e.Message); }
         }
 
         /// <summary>抹除三步：点三次才真移走；移走的是软删除，仍能在 _discarded 找回。</summary>
@@ -671,11 +671,11 @@ namespace Chroniclaw
                 Directory.CreateDirectory(parent);
                 string dest = Path.Combine(parent, DateTime.Now.ToString("yyyyMMdd_HHmmss") + "_" + Sanitize(GameBridge.WorldName));
                 Directory.Move(WorldDir, dest);
-                Debug.Log("[Chroniclaw] 已软删除 → " + dest);
+                Debug.Log("[ChronicleClaw] 已软删除 → " + dest);
                 LastMessage = "已抹除（可从 _discarded 找回）";
                 Restart();
             }
-            catch (Exception e) { Debug.LogWarning("[Chroniclaw] 抹除失败: " + e.Message); }
+            catch (Exception e) { Debug.LogWarning("[ChronicleClaw] 抹除失败: " + e.Message); }
         }
 
         internal static void ExportCurrent()
@@ -733,10 +733,10 @@ namespace Chroniclaw
                     if (fmt == "md+jsonl")
                         File.WriteAllText(Path.Combine(dest, "events.jsonl"), events.ToString(), Encoding.UTF8);
                 }
-                Debug.Log("[Chroniclaw] 已导出 " + fmt + " → " + dest);
+                Debug.Log("[ChronicleClaw] 已导出 " + fmt + " → " + dest);
                 LastMessage = "已导出 · " + fmt;
             }
-            catch (Exception e) { Debug.LogWarning("[Chroniclaw] 导出失败: " + e.Message); }
+            catch (Exception e) { Debug.LogWarning("[ChronicleClaw] 导出失败: " + e.Message); }
         }
 
         internal static void ManageArchives() { ExportCurrent(); }
@@ -780,7 +780,7 @@ namespace Chroniclaw
                 File.WriteAllText(Path.Combine(dir, "snapshot_" + year.ToString("0000") + ".json"), text, Encoding.UTF8);
                 File.WriteAllText(Path.Combine(LineDir, "snapshot.json"), text, Encoding.UTF8);
             }
-            catch (Exception e) { Debug.LogWarning("[Chroniclaw] snapshot: " + e.Message); }
+            catch (Exception e) { Debug.LogWarning("[ChronicleClaw] snapshot: " + e.Message); }
         }
 
         /// <summary>千年索引：每 1000 年一页，只放统计与大事索引（派生文件，可随时重造）。</summary>
@@ -822,7 +822,7 @@ namespace Chroniclaw
                 File.WriteAllText(Path.Combine(LineDir, "00_千年索引.md"), sb.ToString(), Encoding.UTF8);
                 _millennium = es.Count > 0 ? es[es.Count - 1].year / 1000 : 0;
             }
-            catch (Exception e) { Debug.LogWarning("[Chroniclaw] 千年索引: " + e.Message); }
+            catch (Exception e) { Debug.LogWarning("[ChronicleClaw] 千年索引: " + e.Message); }
         }
 
         /// <summary>取日志文件里出现过的最大年份，用来判断读档回退。</summary>
@@ -830,7 +830,7 @@ namespace Chroniclaw
         {
             try
             {
-                if (!File.Exists(path)) { Debug.Log("[Chroniclaw] LastYear: 文件不存在 " + path); return -1; }
+                if (!File.Exists(path)) { Debug.Log("[ChronicleClaw] LastYear: 文件不存在 " + path); return -1; }
                 // 不能用 File.ReadAllBytes：自己的 StreamWriter 已以 FileShare.Read 占着文件，
                 // ReadAllBytes 会吃 Sharing violation，让 LastYear 从上线起一直静默失败。
                 byte[] all;
@@ -848,20 +848,20 @@ namespace Chroniclaw
                 int from = Math.Max(0, all.Length - 8192);
                 string tail = Encoding.UTF8.GetString(all, from, all.Length - from);
                 int i = tail.LastIndexOf("\"year\":", StringComparison.Ordinal);
-                if (i < 0) { Debug.Log("[Chroniclaw] LastYear: 尾部无 year 键（" + all.Length + "B）"); return -1; }
+                if (i < 0) { Debug.Log("[ChronicleClaw] LastYear: 尾部无 year 键（" + all.Length + "B）"); return -1; }
                 i += 7;
                 int j = i;
                 while (j < tail.Length && (char.IsDigit(tail[j]) || tail[j] == '-')) j++;
                 int v;
                 if (int.TryParse(tail.Substring(i, j - i), out v))
                 {
-                    Debug.Log("[Chroniclaw] LastYear=" + v + "（tail " + (all.Length - from) + "B）");
+                    Debug.Log("[ChronicleClaw] LastYear=" + v + "（tail " + (all.Length - from) + "B）");
                     return v;
                 }
-                Debug.Log("[Chroniclaw] LastYear: 解析失败 片段=" + tail.Substring(i, Math.Max(0, Math.Min(40, tail.Length - i))));
+                Debug.Log("[ChronicleClaw] LastYear: 解析失败 片段=" + tail.Substring(i, Math.Max(0, Math.Min(40, tail.Length - i))));
                 return -1;
             }
-            catch (Exception ex) { Debug.LogWarning("[Chroniclaw] LastYear 失败 " + ex.Message); return -1; }
+            catch (Exception ex) { Debug.LogWarning("[ChronicleClaw] LastYear 失败 " + ex.Message); return -1; }
         }
 
         static string Sanitize(string s)
@@ -927,7 +927,7 @@ namespace Chroniclaw
                     using (FileStream fs = new FileStream(jsonl, FileMode.Append, FileAccess.Write, FileShare.ReadWrite))
                     using (StreamWriter sw = new StreamWriter(fs, new UTF8Encoding(false)))
                         for (int i = 0; i < pending.Count; i++) sw.WriteLine(pending[i]);
-                    Debug.Log("[Chroniclaw] WAL 恢复 " + pending.Count + " 条 → " + jsonl);
+                    Debug.Log("[ChronicleClaw] WAL 恢复 " + pending.Count + " 条 → " + jsonl);
                     if (CfgBool("crash_notice"))
                         _crashNote = "上次异常中断，已恢复至第 " + GameBridge.Year + " 年（补回 " + pending.Count + " 条）";
                 }
@@ -938,7 +938,7 @@ namespace Chroniclaw
                 }
                 Seq = Math.Max(Seq, maxSeq);
             }
-            catch (Exception e) { Debug.LogWarning("[Chroniclaw] WAL 恢复失败: " + e.Message); }
+            catch (Exception e) { Debug.LogWarning("[ChronicleClaw] WAL 恢复失败: " + e.Message); }
         }
 
         static void StartFlushThread()
@@ -998,7 +998,7 @@ namespace Chroniclaw
                 _wal.AutoFlush = false;
                 _walBytes = 0;
             }
-            catch (Exception e) { Debug.LogWarning("[Chroniclaw] WAL 滚切失败: " + e.Message); }
+            catch (Exception e) { Debug.LogWarning("[ChronicleClaw] WAL 滚切失败: " + e.Message); }
         }
 
         // ---------- 首次补录：把游戏自带历史库的残存之记补进书 ----------
@@ -1055,7 +1055,7 @@ namespace Chroniclaw
                 string flag = BackfillFlag();
                 if (flag != null && File.Exists(flag)) return;   // 这个世界已经补过，绝不再补
                 IList logs = GameBridge.GetWorldLogMessages();
-                if (logs == null) { Debug.Log("[Chroniclaw] 历史库不可读，跳过首次补录"); return; }
+                if (logs == null) { Debug.Log("[ChronicleClaw] 历史库不可读，跳过首次补录"); return; }
 
                 List<LogRow> rows = new List<LogRow>();
                 int guard = 0;
@@ -1105,7 +1105,7 @@ namespace Chroniclaw
                 }
                 if (added == 0)
                 {
-                    Debug.Log("[Chroniclaw] 首次补录 · 历史库 " + logs.Count + " 条，无新条目（已记全）");
+                    Debug.Log("[ChronicleClaw] 首次补录 · 历史库 " + logs.Count + " 条，无新条目（已记全）");
                     return;
                 }
 
@@ -1130,12 +1130,12 @@ namespace Chroniclaw
                 }
                 if (flag != null) File.WriteAllText(flag, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
                 Flush();
-                Debug.Log("[Chroniclaw] 首次补录 · 历史库 " + logs.Count + " 条 → 入书 " + added +
+                Debug.Log("[ChronicleClaw] 首次补录 · 历史库 " + logs.Count + " 条 → 入书 " + added +
                           " 条（第 " + first + "–" + last + " 年）");
             }
             catch (Exception e)
             {
-                Debug.LogWarning("[Chroniclaw] 首次补录失败（不影响后续记录）: " + e.Message);
+                Debug.LogWarning("[ChronicleClaw] 首次补录失败（不影响后续记录）: " + e.Message);
             }
         }
 
@@ -1230,7 +1230,7 @@ namespace Chroniclaw
                             }
                         }
                     }
-                    catch (Exception ex) { Debug.LogWarning("[Chroniclaw] LoadHistory 读 " + f + " 失败: " + ex.Message); }
+                    catch (Exception ex) { Debug.LogWarning("[ChronicleClaw] LoadHistory 读 " + f + " 失败: " + ex.Message); }
                 }
 
                 all.Sort(delegate (Entry a, Entry b)
@@ -1243,9 +1243,9 @@ namespace Chroniclaw
                 int skip = Math.Max(0, all.Count - 3000);
                 for (int i = skip; i < all.Count; i++) Entries.Add(all[i]);
                 Recorded = all.Count;
-                Debug.Log("[Chroniclaw] LoadHistory · " + all.Count + " 条 · 来自 " + dirs.Length + " 条线");
+                Debug.Log("[ChronicleClaw] LoadHistory · " + all.Count + " 条 · 来自 " + dirs.Length + " 条线");
             }
-            catch (Exception e) { Debug.LogWarning("[Chroniclaw] LoadHistory: " + e.Message); }
+            catch (Exception e) { Debug.LogWarning("[ChronicleClaw] LoadHistory: " + e.Message); }
         }
 
         /// <summary>解析 events.jsonl 的一行：{"seq","year","month","cat","id","text"}。</summary>
@@ -1548,7 +1548,7 @@ namespace Chroniclaw
                 }
                 _chap.WriteLine(text);
             }
-            catch (Exception e) { Debug.LogWarning("[Chroniclaw] WriteMd: " + e.Message); }
+            catch (Exception e) { Debug.LogWarning("[ChronicleClaw] WriteMd: " + e.Message); }
         }
 
         static long RepairTail(string path)
@@ -1577,7 +1577,7 @@ namespace Chroniclaw
                     if (long.TryParse(L.Substring(p + 6, e - p - 6).Trim(), out v)) return v;
                 }
             }
-            catch (Exception ex) { Debug.LogWarning("[Chroniclaw] RepairTail: " + ex.Message); }
+            catch (Exception ex) { Debug.LogWarning("[ChronicleClaw] RepairTail: " + ex.Message); }
             return 0;
         }
 
@@ -1902,12 +1902,12 @@ namespace Chroniclaw
                 n = ActorRealName(u);
                 if (!string.IsNullOrEmpty(n))
                 {
-                    Debug.Log("[Chroniclaw] 赐名 " + n);
+                    Debug.Log("[ChronicleClaw] 赐名 " + n);
                     EmitUnit("unit", "name_given", "神赐名 " + species + " 为「" + n + "」。", u, "name_given");
                     return n;
                 }
             }
-            catch (Exception ex) { Debug.LogWarning("[Chroniclaw] generateNewName 失败 " + ex.Message); }
+            catch (Exception ex) { Debug.LogWarning("[ChronicleClaw] generateNewName 失败 " + ex.Message); }
             return "";
         }
 
@@ -2150,7 +2150,7 @@ namespace Chroniclaw
                 if (u == null) continue;
                 // 单只出异常只跳过这一只，别把整轮差分（连同世界线分支检查）一起拖死
                 try { DiffEditsOne(u, alive); }
-                catch (Exception e) { Debug.LogWarning("[Chroniclaw] DiffEdits 单位异常: " + e.Message); }
+                catch (Exception e) { Debug.LogWarning("[ChronicleClaw] DiffEdits 单位异常: " + e.Message); }
             }
 
             // 亡者除名（死亡已有别的通道记）
@@ -2361,7 +2361,7 @@ namespace Chroniclaw
                         }
                         else { ns.Mind = known ? st.Mind : ""; ns.MindPending = ns.Mind; }
                     }
-                    catch (Exception me) { Debug.LogWarning("[Chroniclaw] DiffMind: " + me.Message); }
+                    catch (Exception me) { Debug.LogWarning("[ChronicleClaw] DiffMind: " + me.Message); }
                 }
                 else { ns.Mind = known ? st.Mind : ""; ns.MindPending = ns.Mind; }
                 ns.Rec = recordable;
@@ -2447,7 +2447,7 @@ namespace Chroniclaw
                 if (string.IsNullOrEmpty(spName) || IsDigits(spName)) spName = "某亚种";
 
                 if (!marked && badds.Count > 0)
-                    Debug.Log("[Chroniclaw] 血脉无标记落笔 " + spName + " +[" + string.Join("|", badds.ToArray()) +
+                    Debug.Log("[ChronicleClaw] 血脉无标记落笔 " + spName + " +[" + string.Join("|", badds.ToArray()) +
                               "] -[" + string.Join("|", bdels.ToArray()) + "]");
 
                 StringBuilder bb = new StringBuilder("神改写 " + spName + " 的血脉");
@@ -2683,7 +2683,7 @@ namespace Chroniclaw
                         }
                 }
             }
-            catch (Exception e) { Debug.LogWarning("[Chroniclaw] DiffGroups: " + e.Message); }
+            catch (Exception e) { Debug.LogWarning("[ChronicleClaw] DiffGroups: " + e.Message); }
         }
 
         /// <summary>群体（宗教/文化/语言/氏族）自身内容的差分。
@@ -2863,7 +2863,7 @@ namespace Chroniclaw
                 _groupDumpAt[kind] = now;
                 _groupDumpN[kind] = n + 1;
 
-                StringBuilder b = new StringBuilder("[Chroniclaw] dump#" + (n + 1) + " " + kind +
+                StringBuilder b = new StringBuilder("[ChronicleClaw] dump#" + (n + 1) + " " + kind +
                                                     " item=" + item.GetType().Name);
                 // getTraits() 是群体特质的正路读口，单独报一下：null / 元素数 / 类型
                 try
@@ -3146,14 +3146,14 @@ namespace Chroniclaw
         static Dictionary<string, float> _unmarkedLog = new Dictionary<string, float>();
         static void LogUnmarked(string kind, string key, string what)
         {
-            // 只有放了 `Chroniclaws\_diag.on` 才写：这些是「看见了但没入史」的排查信息，
+            // 只有放了 `ChronicleClaws\_diag.on` 才写：这些是「看见了但没入史」的排查信息，
             // 平时留着只会把 Player.log 刷满（改稿前实测一次运行几百行）。
             if (!DiagOn() && !CfgBool("debug_log")) return;
             float now = UnityEngine.Time.realtimeSinceStartup;
             float last;
             if (_unmarkedLog.TryGetValue(key, out last) && now - last < 30f) return;
             _unmarkedLog[key] = now;
-            Debug.Log("[Chroniclaw] 诊断 " + kind + " 无标记变化 " + key + " " + what);
+            Debug.Log("[ChronicleClaw] 诊断 " + kind + " 无标记变化 " + key + " " + what);
         }
 
         // 群体内容抽样：教义/习俗清单要列进「志」，同时用它判「被神改过」。
@@ -3671,7 +3671,7 @@ namespace Chroniclaw
                 // 换世界：世界名变了，另起目录与记录线。
                 if (!string.IsNullOrEmpty(_curWorld) && GameBridge.WorldName != _curWorld)
                 {
-                    Debug.Log("[Chroniclaw] Restart 换世界 · " + _curWorld + " → " + GameBridge.WorldName);
+                    Debug.Log("[ChronicleClaw] Restart 换世界 · " + _curWorld + " → " + GameBridge.WorldName);
                     _forceNewLine = true;
                     Restart();
                     return;
@@ -3686,12 +3686,12 @@ namespace Chroniclaw
                     bool rewound = _maxYear > 0 && GameBridge.Year >= 0 && _maxYear - GameBridge.Year >= 1;
                     if (rewound)
                     {
-                        Debug.Log("[Chroniclaw] Restart 同名新世界（年份回退 " + _maxYear + "→" + GameBridge.Year + "）· 另起线");
+                        Debug.Log("[ChronicleClaw] Restart 同名新世界（年份回退 " + _maxYear + "→" + GameBridge.Year + "）· 另起线");
                         _forceNewLine = true;
                         Restart();
                         return;
                     }
-                    Debug.Log("[Chroniclaw] dna 变更但年份连续（" + GameBridge.Year + "）· 续写同线 · dna=" + GameBridge.LifeDna);
+                    Debug.Log("[ChronicleClaw] dna 变更但年份连续（" + GameBridge.Year + "）· 续写同线 · dna=" + GameBridge.LifeDna);
                     _curDna = GameBridge.LifeDna;
                 }
 
@@ -3699,7 +3699,7 @@ namespace Chroniclaw
                 if (!_rewindLogged)
                 {
                     _rewindLogged = true;
-                    Debug.Log("[Chroniclaw] 首次差分 · max=" + _maxYear + " · year=" + GameBridge.Year +
+                    Debug.Log("[ChronicleClaw] 首次差分 · max=" + _maxYear + " · year=" + GameBridge.Year +
                               " · era=" + GameBridge.EraId());
                 }
 
@@ -3762,7 +3762,7 @@ namespace Chroniclaw
             catch (Exception e)
             {
                 LastMessage = "采集异常：" + e.Message;
-                Debug.LogError("[Chroniclaw] Poll: " + e);
+                Debug.LogError("[ChronicleClaw] Poll: " + e);
             }
         }
 
@@ -4874,7 +4874,7 @@ namespace Chroniclaw
                     _dirty = false;
                 }
             }
-            catch (Exception e) { Debug.LogWarning("[Chroniclaw] Flush: " + e.Message); }
+            catch (Exception e) { Debug.LogWarning("[ChronicleClaw] Flush: " + e.Message); }
         }
 
         internal static void Shutdown()

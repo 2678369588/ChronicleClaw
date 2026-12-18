@@ -4,7 +4,7 @@
 编年史对账工具（离线，不开游戏）
 ================================
 游戏自己把重要事件写进存档目录的 `map_stats.s3db`（SQLite 表 WorldLogMessage），
-Chroniclaw 则把事件写进 `Chroniclaws/<世界>/line_NN/events.jsonl`。
+ChronicleClaw 则把事件写进 `ChronicleClaws/<世界>/line_NN/events.jsonl`。
 两边对一遍，就能看出「游戏记了、我们没记」的缺口 —— 这是找 bug 最快的路子。
 
 用法：
@@ -26,7 +26,7 @@ from collections import Counter
 
 GAME = os.environ.get("WORLDBOX_HOME", r"E:/steam/steamapps/common/worldbox")
 SAVES = os.path.join(os.path.expanduser("~"), "AppData", "LocalLow", "mkarpenko", "WorldBox", "saves")
-CHRON = os.path.join(GAME, "Chroniclaws")
+CHRON = os.path.join(GAME, "ChronicleClaws")
 
 UNITS_PER_YEAR = 60
 UNITS_PER_MONTH = 5
@@ -98,7 +98,7 @@ def read_log(db_path, limit=None):
 
 
 def read_events(world=None):
-    """读 Chroniclaws 下的 events.jsonl：[{world, line, cat, kind, year, body}]"""
+    """读 ChronicleClaws 下的 events.jsonl：[{world, line, cat, kind, year, body}]"""
     out = []
     if not os.path.isdir(CHRON):
         return out
@@ -132,7 +132,7 @@ def read_events(world=None):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--world", help="只看某个世界（Chroniclaws 下的目录名）")
+    ap.add_argument("--world", help="只看某个世界（ChronicleClaws 下的目录名）")
     ap.add_argument("--dump", type=int, default=0, help="打印最近 N 条游戏日志")
     ap.add_argument("--save", help="指定存档目录名（默认全部）")
     args = ap.parse_args()
@@ -175,7 +175,7 @@ def main():
     # ---- 与我们自己的记录对账 ----
     evs = read_events(args.world)
     print("\n" + "=" * 60)
-    print("Chroniclaw 记录：%d 条%s" % (len(evs), "（世界 " + args.world + "）" if args.world else ""))
+    print("ChronicleClaw 记录：%d 条%s" % (len(evs), "（世界 " + args.world + "）" if args.world else ""))
 
     if evs:
         years = [e["year"] for e in evs if isinstance(e["year"], int) and e["year"] >= 0]
@@ -194,7 +194,7 @@ def main():
         have_years = set(y for y in years)
         missing = sorted(y for y in game_years if y not in have_years)
         if missing:
-            print("\n疑似漏记年份（游戏有事件、Chroniclaw 该年无条目）：")
+            print("\n疑似漏记年份（游戏有事件、ChronicleClaw 该年无条目）：")
             print("   " + ", ".join(str(y) for y in missing[:40]) + (" …" if len(missing) > 40 else ""))
         else:
             print("\n没有发现整年漏记。")

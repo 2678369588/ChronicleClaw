@@ -7,7 +7,7 @@ import time
 import click as ui
 
 LOG = r"C:\Users\26783\AppData\LocalLow\mkarpenko\WorldBox\Player.log"
-EVENTS = r"E:\steam\steamapps\common\worldbox\Chroniclaws\World and War\line_01\events.jsonl"
+EVENTS = r"E:\steam\steamapps\common\worldbox\ChronicleClaws\World and War\line_01\events.jsonl"
 
 
 def tail_lines(n=40):

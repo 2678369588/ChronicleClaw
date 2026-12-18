@@ -1,6 +1,6 @@
 using UnityEngine;
 
-namespace Chroniclaw
+namespace ChronicleClaw
 {
     /// <summary>
     /// GUI 文案统一入口：所有可见文本都过这里，按当前语言即时翻译。

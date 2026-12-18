@@ -6,11 +6,11 @@ using System.Reflection;
 using System.Text;
 using UnityEngine;
 
-namespace Chroniclaw
+namespace ChronicleClaw
 {
     /// <summary>
     /// 内容导出器：把游戏里的神力、法则、物种、纪元、死因、日志键
-    /// 全部从运行时倒出来，落成 Chroniclaws\_dump\ 下的文本，供写 AGENTS.md 与后续开发对齐。
+    /// 全部从运行时倒出来，落成 ChronicleClaws\_dump\ 下的文本，供写 AGENTS.md 与后续开发对齐。
     /// 只读，不修改游戏状态。
     /// </summary>
     internal static class GameDumper
@@ -23,7 +23,7 @@ namespace Chroniclaw
             try
             {
                 string root = string.IsNullOrEmpty(Chronicler.RootDir)
-                    ? Path.Combine(Path.GetDirectoryName(Application.dataPath.TrimEnd('\\', '/')), "Chroniclaws")
+                    ? Path.Combine(Path.GetDirectoryName(Application.dataPath.TrimEnd('\\', '/')), "ChronicleClaws")
                     : Chronicler.RootDir;
                 string dir = Path.Combine(root, "_dump");
                 Directory.CreateDirectory(dir);
@@ -38,18 +38,18 @@ namespace Chroniclaw
                 Write(dir, "00_诊断.txt", DumpDiag());
 
                 Done = true;
-                UnityEngine.Debug.Log("[Chroniclaw] 内容清单已导出 -> " + dir);
+                UnityEngine.Debug.Log("[ChronicleClaw] 内容清单已导出 -> " + dir);
             }
             catch (Exception e)
             {
-                UnityEngine.Debug.LogError("[Chroniclaw] Dump: " + e);
+                UnityEngine.Debug.LogError("[ChronicleClaw] Dump: " + e);
             }
         }
 
         static void Write(string dir, string name, string content)
         {
             try { File.WriteAllText(Path.Combine(dir, name), content, new UTF8Encoding(false)); }
-            catch (Exception e) { UnityEngine.Debug.LogWarning("[Chroniclaw] write " + name + ": " + e.Message); }
+            catch (Exception e) { UnityEngine.Debug.LogWarning("[ChronicleClaw] write " + name + ": " + e.Message); }
         }
 
         // ---------- 公共 ----------

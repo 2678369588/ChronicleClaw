@@ -4,7 +4,7 @@ import re, os, sys, collections
 
 MOD = r'E:\steam\steamapps\common\worldbox\.workbuddy\mod'
 OUT = r'E:\steam\steamapps\common\worldbox\.workbuddy\tmp\zh_strings.txt'
-FILES = ['ChroniclawHost.cs', 'Chronicler.cs', 'ChronicleRegistry.cs',
+FILES = ['ChronicleClawHost.cs', 'Chronicler.cs', 'ChronicleRegistry.cs',
          'GameBridge.cs', 'GameDumper.cs', 'ModClass.cs', 'PowerHook.cs',
          'SelfTest.cs', 'TestHarness.cs']
 

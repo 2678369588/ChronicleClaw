@@ -4,7 +4,7 @@ using System.IO;
 using System.Text;
 using UnityEngine;
 
-namespace Chroniclaw
+namespace ChronicleClaw
 {
     /// <summary>
     /// 活档案：此世（当前世界线）所有曾经存在过的王国 / 城市 / 群体 / 人物。
@@ -129,12 +129,12 @@ namespace Chroniclaw
             _rows.Clear(); _cache.Clear(); _rowCache.Clear(); _rowCacheVer = -1; _ver++;
             _dirty = false;
             _path = string.IsNullOrEmpty(lineDir) ? "" : Path.Combine(lineDir, "registry.tsv");
-            if (string.IsNullOrEmpty(_path)) { Debug.LogWarning("[Chroniclaw] Registry 无路径"); return; }
-            if (!File.Exists(_path)) { Debug.Log("[Chroniclaw] Registry 无档（本线首次）· " + _path); return; }
+            if (string.IsNullOrEmpty(_path)) { Debug.LogWarning("[ChronicleClaw] Registry 无路径"); return; }
+            if (!File.Exists(_path)) { Debug.Log("[ChronicleClaw] Registry 无档（本线首次）· " + _path); return; }
             try
             {
                 string[] lines = File.ReadAllLines(_path, Encoding.UTF8);
-                Debug.Log("[Chroniclaw] Registry 读 " + lines.Length + " 行 · " + _path);
+                Debug.Log("[ChronicleClaw] Registry 读 " + lines.Length + " 行 · " + _path);
                 for (int i = 0; i < lines.Length; i++)
                 {
                     string ln = lines[i];
@@ -143,9 +143,9 @@ namespace Chroniclaw
                     if (r == null || string.IsNullOrEmpty(r.id)) continue;
                     _rows[r.id] = r;
                 }
-                Debug.Log("[Chroniclaw] Registry 载入 " + _rows.Count + " 条 · " + _path);
+                Debug.Log("[ChronicleClaw] Registry 载入 " + _rows.Count + " 条 · " + _path);
             }
-            catch (Exception e) { Debug.LogWarning("[Chroniclaw] Registry.Load: " + e.Message); }
+            catch (Exception e) { Debug.LogWarning("[ChronicleClaw] Registry.Load: " + e.Message); }
         }
 
         /// <summary>换线 / 换世界：内存清空，指针换到新线的文件（文件不存在即从零开始）。</summary>
@@ -190,7 +190,7 @@ namespace Chroniclaw
                 _dirty = false;
                 _lastSaveMs = Environment.TickCount;
             }
-            catch (Exception e) { Debug.LogWarning("[Chroniclaw] Registry.Save: " + e.Message); }
+            catch (Exception e) { Debug.LogWarning("[ChronicleClaw] Registry.Save: " + e.Message); }
         }
 
         static Row ParseRow(string ln)

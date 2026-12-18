@@ -1,4 +1,4 @@
-# Chroniclaw 史钳 · 安装与测试（v0.1 探针版）
+# ChronicleClaw 史钳 · 安装与测试（v0.1 探针版）
 
 > 这一版的唯一任务：**验证接口、验证落盘、验证窗口**。
 > 不做三级卷册、不做神鉴、不做世界线——那些等这版跑通再上。
@@ -35,7 +35,7 @@
 .workbuddy\mod\build.bat
 ```
 
-它会做三件事：`dotnet build` → 复制 dll → 复制 `mod.json` 到 `Mods\Chroniclaw\`。
+它会做三件事：`dotnet build` → 复制 dll → 复制 `mod.json` 到 `Mods\ChronicleClaw\`。
 
 编译失败就把控制台里整段报错发我，多长都行。
 
@@ -43,7 +43,7 @@
 
 1. 进一张地图（新世界或旧存档都行）。
 2. 让世界跑一会儿（正常或高倍速），产生一些事件。
-3. 按 **F9**，出现「Chroniclaw 史钳 · 世界编年史」小窗。
+3. 按 **F9**，出现「ChronicleClaw 史钳 · 世界编年史」小窗。
 4. 看三样东西：
 
 | 看什么 | 正常表现 | 不对说明 |
@@ -55,7 +55,7 @@
 5. 再看磁盘：
 
 ```
-E:\steam\steamapps\common\worldbox\Chroniclaws\
+E:\steam\steamapps\common\worldbox\ChronicleClaws\
   _selfcheck.txt                 ← 自检报告，最有用
   <世界名>\line_01\events.jsonl   ← 一行一条
   <世界名>\line_01\chronicle.md   ← 人能读的正文
@@ -63,9 +63,9 @@ E:\steam\steamapps\common\worldbox\Chroniclaws\
 
 ## 第 5 步 · 把这三样发我
 
-1. `Chroniclaws\_selfcheck.txt` 全文
+1. `ChronicleClaws\_selfcheck.txt` 全文
 2. `events.jsonl` 前 5 行
-3. 小窗截图（或游戏日志里 `[Chroniclaw]` 的行）
+3. 小窗截图（或游戏日志里 `[ChronicleClaw]` 的行）
 
 有这三样，我就能把 23 个事件的中文模板和 `special1/2/3` 的真实含义全部校准——
 这是猜不出来的，必须看真实数据。
@@ -82,5 +82,5 @@ E:\steam\steamapps\common\worldbox\Chroniclaws\
 
 ## 卸载
 
-删 `Mods\Chroniclaw\` 整个文件夹即可。`Chroniclaws\` 里的记录不会跟着删——
+删 `Mods\ChronicleClaw\` 整个文件夹即可。`ChronicleClaws\` 里的记录不会跟着删——
 删存档不该删记忆。

@@ -4,7 +4,7 @@ setlocal
 cd /d "%~dp0"
 
 echo ============================================
-echo  Chroniclaw 史钳 · 编译
+echo  ChronicleClaw 史钳 · 编译
 echo ============================================
 
 where dotnet >nul 2>nul
@@ -30,7 +30,7 @@ if not exist "..\..\worldbox_Data\StreamingAssets\mods\NeoModLoader.dll" (
 )
 
 echo [1/2] 编译中...
-dotnet build Chroniclaw.csproj -c Release -v minimal
+dotnet build ChronicleClaw.csproj -c Release -v minimal
 if errorlevel 1 (
   echo.
   echo [X] 编译失败。把上面的报错整段发我。
@@ -39,13 +39,13 @@ if errorlevel 1 (
   exit /b 1
 )
 
-echo [2/2] 复制到 Mods\Chroniclaw ...
-if not exist "..\..\Mods\Chroniclaw" mkdir "..\..\Mods\Chroniclaw"
-copy /y "bin\Release\Chroniclaw.dll" "..\..\Mods\Chroniclaw\Chroniclaw.dll" >nul
-copy /y "mod.json" "..\..\Mods\Chroniclaw\mod.json" >nul
+echo [2/2] 复制到 Mods\ChronicleClaw ...
+if not exist "..\..\Mods\ChronicleClaw" mkdir "..\..\Mods\ChronicleClaw"
+copy /y "bin\Release\ChronicleClaw.dll" "..\..\Mods\ChronicleClaw\ChronicleClaw.dll" >nul
+copy /y "mod.json" "..\..\Mods\ChronicleClaw\mod.json" >nul
 
 echo.
-echo [OK] 完成：%CD%\..\..\Mods\Chroniclaw\Chroniclaw.dll
+echo [OK] 完成：%CD%\..\..\Mods\ChronicleClaw\ChronicleClaw.dll
 echo      进游戏后按 F9 打开编年史窗口。
 echo.
 pause

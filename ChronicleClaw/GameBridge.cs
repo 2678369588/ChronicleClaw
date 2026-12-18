@@ -4,7 +4,7 @@ using System.Collections.Generic;
 using System.Reflection;
 using System.Text;
 
-namespace Chroniclaw
+namespace ChronicleClaw
 {
     /// <summary>
     /// 与游戏内部之间唯一的通道：全部走反射，不硬编码字段名，
@@ -184,7 +184,7 @@ namespace Chroniclaw
                             BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static,
                             null, Type.EmptyTypes, null);
                     if (_getWorldLogMessages == null)
-                        DebugLog("[Chroniclaw] 历史库读口 getWorldLogMessages 未找到");
+                        DebugLog("[ChronicleClaw] 历史库读口 getWorldLogMessages 未找到");
                 }
                 if (_getWorldLogMessages == null) return null;
                 object pool = _getWorldLogMessages.Invoke(null, null);
@@ -201,7 +201,7 @@ namespace Chroniclaw
             }
             catch (Exception e)
             {
-                DebugLog("[Chroniclaw] 历史库读取失败: " + e.Message);
+                DebugLog("[ChronicleClaw] 历史库读取失败: " + e.Message);
                 return null;
             }
         }
@@ -241,7 +241,7 @@ namespace Chroniclaw
             }
             catch (Exception e)
             {
-                DebugLog("[Chroniclaw] 跳地图失败: " + e.Message);
+                DebugLog("[ChronicleClaw] 跳地图失败: " + e.Message);
                 return false;
             }
         }
@@ -1248,7 +1248,7 @@ namespace Chroniclaw
         internal static string SelfCheckReport()
         {
             System.Text.StringBuilder sb = new System.Text.StringBuilder();
-            sb.AppendLine("Chroniclaw 自检 · " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
+            sb.AppendLine("ChronicleClaw 自检 · " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
             sb.AppendLine("就绪: " + Ready);
             if (!string.IsNullOrEmpty(Error)) sb.AppendLine("错误: " + Error);
             sb.AppendLine("世界名: " + (string.IsNullOrEmpty(WorldName) ? "(未知)" : WorldName));

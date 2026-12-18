@@ -10,7 +10,7 @@
 """
 import json, os, re, sys, shutil, datetime
 
-ROOT = r"E:/steam/steamapps/common/worldbox/Chroniclaws"
+ROOT = r"E:/steam/steamapps/common/worldbox/ChronicleClaws"
 NUM = re.compile(r"「-?\d+」")
 
 

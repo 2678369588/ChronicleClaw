@@ -6,10 +6,10 @@ using System.Reflection;
 using System.Text;
 using UnityEngine;
 
-namespace Chroniclaw
+namespace ChronicleClaw
 {
     /// <summary>
-    /// 无人值守验证用的「试验台」。默认完全不生效；只有 Chroniclaws\_diag.on 存在时，
+    /// 无人值守验证用的「试验台」。默认完全不生效；只有 ChronicleClaws\_diag.on 存在时，
     /// 按 F8 才会反射调用指定神力，用来验证掉落物/物种死亡等平时要点鼠标才能触发的通道。
     /// </summary>
     internal static class TestHarness
@@ -28,7 +28,7 @@ namespace Chroniclaw
             string p = DiagPath;
             if (p == null || !File.Exists(p)) return;
 
-            Debug.Log("[Chroniclaw] harness: 开始");
+            Debug.Log("[ChronicleClaw] harness: 开始");
             // 临时诊断：放 _backfill_test.on 后按 F8，只跑首次补录并立刻返回。
             if (!string.IsNullOrEmpty(Chronicler.RootDir))
             {
@@ -37,25 +37,25 @@ namespace Chroniclaw
                 if (File.Exists(Path.Combine(Chronicler.RootDir, "_deepdump.on")))
                 {
                     DumpDeep();
-                    Debug.Log("[Chroniclaw] harness: 深读诊断结束");
+                    Debug.Log("[ChronicleClaw] harness: 深读诊断结束");
                     return;
                 }
                 if (File.Exists(Path.Combine(Chronicler.RootDir, "_backfill_test.on")))
                 {
                     Chronicler.Backfill();
-                    Debug.Log("[Chroniclaw] harness: 补录诊断结束");
+                    Debug.Log("[ChronicleClaw] harness: 补录诊断结束");
                     return;
                 }
                 if (File.Exists(Path.Combine(Chronicler.RootDir, "_snapshot_test.on")))
                 {
                     Chronicler.TestSnapshot();
-                    Debug.Log("[Chroniclaw] harness: 快照诊断结束");
+                    Debug.Log("[ChronicleClaw] harness: 快照诊断结束");
                     return;
                 }
                 if (File.Exists(Path.Combine(Chronicler.RootDir, "_export_test.on")))
                 {
                     Chronicler.ExportCurrent();
-                    Debug.Log("[Chroniclaw] harness: 导出诊断结束");
+                    Debug.Log("[ChronicleClaw] harness: 导出诊断结束");
                     return;
                 }
                 if (File.Exists(Path.Combine(Chronicler.RootDir, "_discard_test.on")))
@@ -69,7 +69,7 @@ namespace Chroniclaw
                     wf.SetValue(null, test);
                     Chronicler.DiscardCurrent(); Chronicler.DiscardCurrent(); Chronicler.DiscardCurrent();
                     wf.SetValue(null, orig);
-                    Debug.Log("[Chroniclaw] harness: 抹除诊断结束");
+                    Debug.Log("[ChronicleClaw] harness: 抹除诊断结束");
                     return;
                 }
                 if (File.Exists(Path.Combine(Chronicler.RootDir, "_archive_test.on")))
@@ -86,17 +86,17 @@ namespace Chroniclaw
                     wf.SetValue(null, test);
                     Chronicler.DiscardCurrent(); Chronicler.DiscardCurrent(); Chronicler.DiscardCurrent();
                     wf.SetValue(null, orig);
-                    Debug.Log("[Chroniclaw] harness: 归档/抹除诊断结束");
+                    Debug.Log("[ChronicleClaw] harness: 归档/抹除诊断结束");
                     return;
                 }
             }
             object box = GameBridge.MapBox();
-            if (box == null) { Debug.LogWarning("[Chroniclaw] harness: MapBox 为空"); return; }
+            if (box == null) { Debug.LogWarning("[ChronicleClaw] harness: MapBox 为空"); return; }
 
             object tile = FindPopulatedTile();
             if (tile == null) tile = FindTile(box);
-            if (tile == null) { Debug.LogWarning("[Chroniclaw] harness: 取不到 WorldTile"); return; }
-            Debug.Log("[Chroniclaw] harness: tile=" + tile.GetType().FullName + " @ " +
+            if (tile == null) { Debug.LogWarning("[ChronicleClaw] harness: 取不到 WorldTile"); return; }
+            Debug.Log("[ChronicleClaw] harness: tile=" + tile.GetType().FullName + " @ " +
                       GameBridge.Str(tile, "x", "?") + "," + GameBridge.Str(tile, "y", "?"));
             if (!string.IsNullOrEmpty(Chronicler.RootDir) &&
                 File.Exists(Path.Combine(Chronicler.RootDir, "_disaster_test.on")))
@@ -113,7 +113,7 @@ namespace Chroniclaw
                         f.Name.IndexOf("water", StringComparison.OrdinalIgnoreCase) >= 0)
                     {
                         object v = f.GetValue(tile);
-                        Debug.Log("[Chroniclaw] harness:   tile." + f.Name + "=" + (v == null ? "null" : v.ToString()));
+                        Debug.Log("[ChronicleClaw] harness:   tile." + f.Name + "=" + (v == null ? "null" : v.ToString()));
                     }
             }
             catch { }
@@ -125,7 +125,7 @@ namespace Chroniclaw
             try
             {
                 IList units = GameBridge.GetUnitList();
-                Debug.Log("[Chroniclaw] harness: 单位数=" + (units == null ? -1 : units.Count));
+                Debug.Log("[ChronicleClaw] harness: 单位数=" + (units == null ? -1 : units.Count));
                 if (units != null && units.Count > 0)
                 {
                     // 前 4 只：有真名的只读；没名字的调 EnsureName 实测 generateNewName
@@ -139,11 +139,11 @@ namespace Chroniclaw
                         string before = rn.Invoke(null, new object[] { ui }) as string;
                         string after = before;
                         if (string.IsNullOrEmpty(before)) after = en.Invoke(null, new object[] { ui }) as string;
-                        Debug.Log("[Chroniclaw] harness: 单位" + i + " 真名=[" + before + "] 赐名后=[" + after + "]");
+                        Debug.Log("[ChronicleClaw] harness: 单位" + i + " 真名=[" + before + "] 赐名后=[" + after + "]");
                     }
                 }
             }
-            catch (Exception e) { Debug.LogWarning("[Chroniclaw] harness: 赐名测试失败 " + e.Message); }
+            catch (Exception e) { Debug.LogWarning("[ChronicleClaw] harness: 赐名测试失败 " + e.Message); }
 
             DumpMetaObjects();
 
@@ -156,7 +156,7 @@ namespace Chroniclaw
             // 作弊创建：给第一只单位直接建宗教/文化/语言/氏族，并实拍新对象结构
             CheatCreateGroups();
 
-            Debug.Log("[Chroniclaw] harness: 结束");
+            Debug.Log("[ChronicleClaw] harness: 结束");
         }
 
         static void CheatCreateGroups()
@@ -164,7 +164,7 @@ namespace Chroniclaw
             try
             {
                 IList units = GameBridge.GetUnitList();
-                if (units == null || units.Count == 0) { Debug.LogWarning("[Chroniclaw] harness cheat: 无单位"); return; }
+                if (units == null || units.Count == 0) { Debug.LogWarning("[ChronicleClaw] harness cheat: 无单位"); return; }
                 object u = null;
                 for (int i = 0; i < units.Count; i++) { if (units[i] != null) { u = units[i]; break; } }
                 if (u == null) return;
@@ -186,27 +186,27 @@ namespace Chroniclaw
                         object box = GameBridge.MapBox();
                         foreach (FieldInfo f in box.GetType().GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance))
                             if (f.FieldType == t) { mgr = f.GetValue(box); break; }
-                        if (mgr == null) { Debug.LogWarning("[Chroniclaw] harness cheat: " + pr[0] + " 实例找不到"); continue; }
+                        if (mgr == null) { Debug.LogWarning("[ChronicleClaw] harness cheat: " + pr[0] + " 实例找不到"); continue; }
                         // 只在列表为空时创建，避免反复 F8 堆垃圾群体
                         FieldInfo lf = t.GetField("list", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
                         if (lf != null)
                         {
                             IEnumerable ex = lf.GetValue(mgr) as IEnumerable;
                             int c = 0; if (ex != null) foreach (object x in ex) c++;
-                            if (c > 0) { Debug.Log("[Chroniclaw] harness cheat: " + pr[2] + " 已存在 " + c + " 个，跳过"); continue; }
+                            if (c > 0) { Debug.Log("[ChronicleClaw] harness cheat: " + pr[2] + " 已存在 " + c + " 个，跳过"); continue; }
                         }
                         MethodInfo m = t.GetMethod(pr[1], BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-                        if (m == null) { Debug.LogWarning("[Chroniclaw] harness cheat: 方法 " + pr[1] + " 找不到"); continue; }
+                        if (m == null) { Debug.LogWarning("[ChronicleClaw] harness cheat: 方法 " + pr[1] + " 找不到"); continue; }
                         object created = null;
                         try { created = m.Invoke(mgr, new object[] { u, false }); }
                         catch { created = m.Invoke(mgr, new object[] { u, true }); }
-                        Debug.Log("[Chroniclaw] harness cheat: " + pr[2] + " 创建=" + (created == null ? "null" : "OK"));
+                        Debug.Log("[ChronicleClaw] harness cheat: " + pr[2] + " 创建=" + (created == null ? "null" : "OK"));
                         if (created != null) DumpOneMeta(pr[2], created);
                     }
-                    catch (Exception ce) { Debug.LogWarning("[Chroniclaw] harness cheat " + pr[2] + " " + ce.Message); }
+                    catch (Exception ce) { Debug.LogWarning("[ChronicleClaw] harness cheat " + pr[2] + " " + ce.Message); }
                 }
             }
-            catch (Exception e) { Debug.LogWarning("[Chroniclaw] harness cheat 总失败 " + e.Message); }
+            catch (Exception e) { Debug.LogWarning("[ChronicleClaw] harness cheat 总失败 " + e.Message); }
         }
 
         static void DumpManagerMethods(string kind, string typeName)
@@ -214,26 +214,26 @@ namespace Chroniclaw
             try
             {
                 Type t = GameBridge.FindTypePublic(typeName);
-                if (t == null) { Debug.LogWarning("[Chroniclaw] harness " + kind + " 类型找不到"); return; }
+                if (t == null) { Debug.LogWarning("[ChronicleClaw] harness " + kind + " 类型找不到"); return; }
                 foreach (MethodInfo m in t.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static))
                 {
                     if (m.IsSpecialName) continue;
                     ParameterInfo[] ps = m.GetParameters();
                     if (ps.Length > 3) continue;
                     string sig = typeName + "." + m.Name + "(" + string.Join(",", Array.ConvertAll(ps, p => p.ParameterType.Name)) + ")";
-                    Debug.Log("[Chroniclaw] harness " + kind + " M " + sig + " -> " + m.ReturnType.Name);
+                    Debug.Log("[ChronicleClaw] harness " + kind + " M " + sig + " -> " + m.ReturnType.Name);
                 }
                 foreach (FieldInfo f in t.GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static))
-                    Debug.Log("[Chroniclaw] harness " + kind + " SF " + f.FieldType.Name + " " + f.Name);
+                    Debug.Log("[ChronicleClaw] harness " + kind + " SF " + f.FieldType.Name + " " + f.Name);
             }
-            catch (Exception e) { Debug.LogWarning("[Chroniclaw] harness " + kind + " 方法普查失败 " + e.Message); }
+            catch (Exception e) { Debug.LogWarning("[ChronicleClaw] harness " + kind + " 方法普查失败 " + e.Message); }
         }
 
         /// <summary>群体对象（宗教/文化/语言/氏族）结构实拍：字段、特质集合、名字来源全dump。</summary>
         static void DumpMetaObjects()
         {
             object box = GameBridge.MapBox();
-            if (box == null) { Debug.LogWarning("[Chroniclaw] harness: MapBox null"); return; }
+            if (box == null) { Debug.LogWarning("[ChronicleClaw] harness: MapBox null"); return; }
             string[] kinds = { "religion", "culture", "language", "clan" };
             try
             {
@@ -257,16 +257,16 @@ namespace Chroniclaw
                         if (coll == null) coll = mgr as IEnumerable;
                     }
                     catch { continue; }
-                    if (coll == null) { Debug.Log("[Chroniclaw] harness " + kind + " 集合=" + f.Name + " null"); continue; }
+                    if (coll == null) { Debug.Log("[ChronicleClaw] harness " + kind + " 集合=" + f.Name + " null"); continue; }
                     object first = null;
                     int count = 0;
                     foreach (object it in coll) { count++; if (first == null) first = it; }
-                    Debug.Log("[Chroniclaw] harness " + kind + " 集合=" + f.Name + " 类型=" + f.FieldType.Name + " 数量=" + count);
+                    Debug.Log("[ChronicleClaw] harness " + kind + " 集合=" + f.Name + " 类型=" + f.FieldType.Name + " 数量=" + count);
                     if (first == null) { DumpOneMeta(kind + "-manager", mgr); continue; }
                     DumpOneMeta(kind, first);
                 }
             }
-            catch (Exception e) { Debug.LogWarning("[Chroniclaw] harness meta " + e.Message); }
+            catch (Exception e) { Debug.LogWarning("[ChronicleClaw] harness meta " + e.Message); }
         }
 
         /// <summary>深读诊断：验证「包装对象 → data」这条读口（社会字段全在 XxxData 上），
@@ -276,62 +276,62 @@ namespace Chroniclaw
             try
             {
                 IList ks = GameBridge.GetList("kingdoms", "Kingdom");
-                Debug.Log("[Chroniclaw] deep: kingdoms=" + (ks == null ? -1 : ks.Count));
+                Debug.Log("[ChronicleClaw] deep: kingdoms=" + (ks == null ? -1 : ks.Count));
                 if (ks != null && ks.Count > 0)
                 {
                     object k = ks[0];
-                    Debug.Log("[Chroniclaw] deep: kingdomType=" + k.GetType().FullName);
+                    Debug.Log("[ChronicleClaw] deep: kingdomType=" + k.GetType().FullName);
                     object d = GameBridge.DataOf(k);
-                    Debug.Log("[Chroniclaw] deep: dataType=" + (d == null ? "null" : d.GetType().Name));
+                    Debug.Log("[ChronicleClaw] deep: dataType=" + (d == null ? "null" : d.GetType().Name));
                     string[] keys = { "id_religion", "id_culture", "id_language", "royal_clan_id", "capitalID", "total_kings" };
                     for (int i = 0; i < keys.Length; i++)
-                        Debug.Log("[Chroniclaw] deep: " + keys[i] + " direct=" + GameBridge.Int(k, keys[i], -999) +
+                        Debug.Log("[ChronicleClaw] deep: " + keys[i] + " direct=" + GameBridge.Int(k, keys[i], -999) +
                                   " deep=" + GameBridge.DeepInt(k, keys[i], -999));
-                    Debug.Log("[Chroniclaw] deep: motto direct=[" + GameBridge.Str(k, "motto", "") +
+                    Debug.Log("[ChronicleClaw] deep: motto direct=[" + GameBridge.Str(k, "motto", "") +
                               "] deep=[" + GameBridge.DeepStr(k, "motto", "") + "]");
                     int cid = GameBridge.DeepInt(k, "capitalID", -1);
                     Registry.Row cr = cid >= 0 ? Registry.Find("C:" + cid) : null;
-                    Debug.Log("[Chroniclaw] deep: capitalID=" + cid + " 档案里城名=[" +
+                    Debug.Log("[ChronicleClaw] deep: capitalID=" + cid + " 档案里城名=[" +
                               (cr == null ? "-" : cr.name) + "]");
                 }
                 IList cs = GameBridge.GetList("cities", "City");
                 if (cs != null && cs.Count > 0)
                 {
                     object c = cs[0];
-                    Debug.Log("[Chroniclaw] deep: cityType=" + c.GetType().FullName +
+                    Debug.Log("[ChronicleClaw] deep: cityType=" + c.GetType().FullName +
                               " id_religion direct=" + GameBridge.Int(c, "id_religion", -999) +
                               " deep=" + GameBridge.DeepInt(c, "id_religion", -999));
                 }
                 Type pc = GameBridge.FindTypePublic("PlayerControl");
                 FieldInfo pf = pc == null ? null : pc.GetField("_is_pointer_over_ui_object",
                     BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
-                Debug.Log("[Chroniclaw] deep: PlayerControl=" + (pc == null ? "null" : pc.FullName) +
+                Debug.Log("[ChronicleClaw] deep: PlayerControl=" + (pc == null ? "null" : pc.FullName) +
                           " overUiField=" + (pf == null ? "缺" : "有"));
-                Debug.Log("[Chroniclaw] deep: Registry 王国=" + Registry.CountOf(Registry.KindKingdom, -1) +
+                Debug.Log("[ChronicleClaw] deep: Registry 王国=" + Registry.CountOf(Registry.KindKingdom, -1) +
                           " 群体(收录)=" + Registry.CountOf(Registry.KindGroup, -1));
                 try
                 {
-                    Debug.Log("[Chroniclaw] deep: Encoding.Default=" + Encoding.Default.WebName +
+                    Debug.Log("[ChronicleClaw] deep: Encoding.Default=" + Encoding.Default.WebName +
                               "/" + Encoding.Default.CodePage +
                               " mojibake测试=" + GameBridge.FixMojibake("榄斿コ琛€鑴夈€佺洊浜氫箣琛€"));
                 }
-                catch (Exception e2) { Debug.LogWarning("[Chroniclaw] deep: enc " + e2.Message); }
+                catch (Exception e2) { Debug.LogWarning("[ChronicleClaw] deep: enc " + e2.Message); }
             }
-            catch (Exception e) { Debug.LogWarning("[Chroniclaw] deep: EX " + e); }
+            catch (Exception e) { Debug.LogWarning("[ChronicleClaw] deep: EX " + e); }
         }
 
         static void DumpOneMeta(string kind, object o)
         {
             try
             {
-                Debug.Log("[Chroniclaw] harness " + kind + " 对象类型=" + o.GetType().FullName);
-                Debug.Log("[Chroniclaw] harness " + kind + " AssetId=[" + GameBridge.AssetId(o) + "] AssetName=[" + GameBridge.AssetName(o) + "]");
-                try { object md = GameBridge.Call(o, "getMetaData"); Debug.Log("[Chroniclaw] harness " + kind + " metadata=[" + (md == null ? "null" : GameBridge.Str(md, "name", "?")) + "]"); }
-                catch (Exception e2) { Debug.Log("[Chroniclaw] harness " + kind + " getMetaData 失败 " + e2.Message); }
+                Debug.Log("[ChronicleClaw] harness " + kind + " 对象类型=" + o.GetType().FullName);
+                Debug.Log("[ChronicleClaw] harness " + kind + " AssetId=[" + GameBridge.AssetId(o) + "] AssetName=[" + GameBridge.AssetName(o) + "]");
+                try { object md = GameBridge.Call(o, "getMetaData"); Debug.Log("[ChronicleClaw] harness " + kind + " metadata=[" + (md == null ? "null" : GameBridge.Str(md, "name", "?")) + "]"); }
+                catch (Exception e2) { Debug.Log("[ChronicleClaw] harness " + kind + " getMetaData 失败 " + e2.Message); }
                 int printed = 0;
                 foreach (FieldInfo f in o.GetType().GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance))
                 {
-                    if (printed++ > 80) { Debug.Log("[Chroniclaw] harness " + kind + " ...字段截断"); break; }
+                    if (printed++ > 80) { Debug.Log("[ChronicleClaw] harness " + kind + " ...字段截断"); break; }
                     object v;
                     try { v = f.GetValue(o); } catch { continue; }
                     string vs;
@@ -357,7 +357,7 @@ namespace Chroniclaw
                     else if (v is string || v.GetType().IsPrimitive || v.GetType().IsEnum) vs = v.ToString();
                     else vs = "(" + v.GetType().Name + ")";
                     if (vs.Length > 110) vs = vs.Substring(0, 110);
-                    Debug.Log("[Chroniclaw] harness " + kind + "." + f.Name + " (" + f.FieldType.Name + ")= " + vs);
+                    Debug.Log("[ChronicleClaw] harness " + kind + "." + f.Name + " (" + f.FieldType.Name + ")= " + vs);
                 }
                 // data 子对象（XxxData）也拍一层——语言/氏族的标记八成藏在这
                 try
@@ -365,7 +365,7 @@ namespace Chroniclaw
                     object data = o.GetType().GetField("data", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance).GetValue(o);
                     if (data != null)
                     {
-                        Debug.Log("[Chroniclaw] harness " + kind + "==data(" + data.GetType().Name + ")==");
+                        Debug.Log("[ChronicleClaw] harness " + kind + "==data(" + data.GetType().Name + ")==");
                         int pd = 0;
                         foreach (FieldInfo f in data.GetType().GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance))
                         {
@@ -394,13 +394,13 @@ namespace Chroniclaw
                             else if (v is string || v.GetType().IsPrimitive || v.GetType().IsEnum) vs = v.ToString();
                             else vs = "(" + v.GetType().Name + ")";
                             if (vs.Length > 110) vs = vs.Substring(0, 110);
-                            Debug.Log("[Chroniclaw] harness " + kind + "-data." + f.Name + " (" + f.FieldType.Name + ")= " + vs);
+                            Debug.Log("[ChronicleClaw] harness " + kind + "-data." + f.Name + " (" + f.FieldType.Name + ")= " + vs);
                         }
                     }
                 }
                 catch { }
             }
-            catch (Exception e) { Debug.LogWarning("[Chroniclaw] harness dumpOne " + kind + " " + e.Message); }
+            catch (Exception e) { Debug.LogWarning("[ChronicleClaw] harness dumpOne " + kind + " " + e.Message); }
         }
 
         /// <summary>前 2 只单位全字段普查：找特质/装备/主脑/基因/宗教/氏族/文化/语言的读口。</summary>
@@ -409,7 +409,7 @@ namespace Chroniclaw
             try
             {
                 IList units = GameBridge.GetUnitList();
-                if (units == null || units.Count == 0) { Debug.LogWarning("[Chroniclaw] harness: 无单位可查"); return; }
+                if (units == null || units.Count == 0) { Debug.LogWarning("[ChronicleClaw] harness: 无单位可查"); return; }
 
                 // 先打印前 10 只的名字来源，验证「?」问题出在哪一层
                 StringBuilder names = new StringBuilder();
@@ -426,7 +426,7 @@ namespace Chroniclaw
                       .Append("/sp=").Append(asset == null ? "?" : GameBridge.Str(asset, "id", "?"))
                       .Append(" | ");
                 }
-                Debug.Log("[Chroniclaw] harness names: " + names);
+                Debug.Log("[ChronicleClaw] harness names: " + names);
 
                 // 优先抓「带圣痕」的单位（= 作者刚编辑过的那只），没有才退回第 0 只。
                 // 这样作者改完主脑/装备/亚种后按 F8，日志里就是那只单位的全字段，能直接 diff 出读口。
@@ -447,7 +447,7 @@ namespace Chroniclaw
                 }
                 if (target == null && units.Count > 0) target = units[0];
                 if (target == null) return;
-                Debug.Log("[Chroniclaw] harness 抓取对象: " + Chronicler.NameOfUnit(target));
+                Debug.Log("[ChronicleClaw] harness 抓取对象: " + Chronicler.NameOfUnit(target));
 
                 int n = 1;
                 for (int i = 0; i < n; i++)
@@ -482,14 +482,14 @@ namespace Chroniclaw
                         foreach (object el in (IEnumerable)tr)
                         {
                             if (el == null) continue;
-                            Debug.Log("[Chroniclaw] harness trait[" + k + "] type=" + el.GetType().FullName +
+                            Debug.Log("[ChronicleClaw] harness trait[" + k + "] type=" + el.GetType().FullName +
                                       " id=" + GameBridge.Str(el, "id", "?") + " name=" + GameBridge.AssetName(el));
                             if (++k >= 3) break;
                         }
                     }
                 }
             }
-            catch (Exception e) { Debug.LogWarning("[Chroniclaw] harness: unit probe 失败 " + e.Message); }
+            catch (Exception e) { Debug.LogWarning("[ChronicleClaw] harness: unit probe 失败 " + e.Message); }
         }
 
         /// <summary>把 u 上某字段的子对象全字段倒出来。</summary>
@@ -498,8 +498,8 @@ namespace Chroniclaw
             try
             {
                 object sub = GameBridge.Get(u, fieldName);
-                if (sub == null) { Debug.Log("[Chroniclaw] harness sub." + fieldName + "=null"); return; }
-                Debug.Log("[Chroniclaw] harness: === " + fieldName + " (" + sub.GetType().FullName + ") ===");
+                if (sub == null) { Debug.Log("[ChronicleClaw] harness sub." + fieldName + "=null"); return; }
+                Debug.Log("[ChronicleClaw] harness: === " + fieldName + " (" + sub.GetType().FullName + ") ===");
                 int n = 0;
                 Type t = sub.GetType();
                 while (t != null && t != typeof(object) && n < limit)
@@ -511,13 +511,13 @@ namespace Chroniclaw
                         string s = v == null ? "null"
                             : (v is IList ? "<" + ((IList)v).Count + ">" : v.ToString());
                         if (s.Length > 60) s = s.Substring(0, 60);
-                        Debug.Log("[Chroniclaw] harness " + fieldName + "." + t.Name + "." + f.Name + "=" + s);
+                        Debug.Log("[ChronicleClaw] harness " + fieldName + "." + t.Name + "." + f.Name + "=" + s);
                         n++;
                     }
                     t = t.BaseType;
                 }
             }
-            catch (Exception e) { Debug.LogWarning("[Chroniclaw] harness sub " + fieldName + " 失败 " + e.Message); }
+            catch (Exception e) { Debug.LogWarning("[ChronicleClaw] harness sub " + fieldName + " 失败 " + e.Message); }
         }
 
         /// <summary>倒出 u 上名字含关键字的 getter 方法并调用看返回。</summary>
@@ -536,7 +536,7 @@ namespace Chroniclaw
                         try { v = m.Invoke(u, null); } catch (Exception e) { v = "ERR " + e.InnerException; }
                         string s = v == null ? "null" : v.ToString();
                         if (s.Length > 70) s = s.Substring(0, 70);
-                        Debug.Log("[Chroniclaw] harness method." + keyword + " :: " + t.Name + "." + m.Name + "() = " + s);
+                        Debug.Log("[ChronicleClaw] harness method." + keyword + " :: " + t.Name + "." + m.Name + "() = " + s);
                     }
                     t = t.BaseType;
                 }
@@ -550,20 +550,20 @@ namespace Chroniclaw
             try
             {
                 IList wars = GameBridge.GetList("wars");
-                Debug.Log("[Chroniclaw] harness: wars=" + (wars == null ? "取不到" : wars.Count.ToString()));
+                Debug.Log("[ChronicleClaw] harness: wars=" + (wars == null ? "取不到" : wars.Count.ToString()));
                 if (wars == null || wars.Count == 0) return;
                 object w = wars[0];
-                Debug.Log("[Chroniclaw] harness: war type=" + w.GetType().FullName);
+                Debug.Log("[ChronicleClaw] harness: war type=" + w.GetType().FullName);
                 foreach (FieldInfo f in w.GetType().GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance))
                 {
                     object v = null;
                     try { v = f.GetValue(w); } catch { continue; }
                     string s = v == null ? "null" : v.ToString();
                     if (s.Length > 70) s = s.Substring(0, 70);
-                    Debug.Log("[Chroniclaw] harness war." + f.Name + "=" + s);
+                    Debug.Log("[ChronicleClaw] harness war." + f.Name + "=" + s);
                 }
             }
-            catch (Exception e) { Debug.LogWarning("[Chroniclaw] harness: war 普查失败 " + e.Message); }
+            catch (Exception e) { Debug.LogWarning("[ChronicleClaw] harness: war 普查失败 " + e.Message); }
         }
 
         /// <summary>找月份的本地化键（现在史书显示「第 N 月」）。</summary>
@@ -585,12 +585,12 @@ namespace Chroniclaw
                         string k = e.Key == null ? "" : e.Key.ToString();
                         if (k.IndexOf("month", StringComparison.OrdinalIgnoreCase) < 0 &&
                             k.IndexOf("year", StringComparison.OrdinalIgnoreCase) < 0) continue;
-                        Debug.Log("[Chroniclaw] harness datekey: " + k + " = " + e.Value);
+                        Debug.Log("[ChronicleClaw] harness datekey: " + k + " = " + e.Value);
                         if (++printed >= 30) return;
                     }
                 }
             }
-            catch (Exception e) { Debug.LogWarning("[Chroniclaw] harness: datekey 失败 " + e.Message); }
+            catch (Exception e) { Debug.LogWarning("[ChronicleClaw] harness: datekey 失败 " + e.Message); }
         }
 
         /// <summary>找世界日志库（战争/灾难现场消息的模板来源）。</summary>
@@ -601,26 +601,26 @@ namespace Chroniclaw
                 Type amt = GameBridge.FindTypePublic("AssetManager");
                 FieldInfo sf = amt.GetField("_instance", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
                 object am = sf == null ? null : sf.GetValue(null);
-                if (am == null) { Debug.LogWarning("[Chroniclaw] harness: AssetManager null"); return; }
+                if (am == null) { Debug.LogWarning("[ChronicleClaw] harness: AssetManager null"); return; }
                 foreach (FieldInfo f in am.GetType().GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance))
                 {
                     string ln = f.Name.ToLowerInvariant();
                     if (ln.IndexOf("log") < 0 && ln.IndexOf("war") < 0 && ln.IndexOf("diplo") < 0 &&
                         ln.IndexOf("relig") < 0 && ln.IndexOf("culture") < 0 && ln.IndexOf("language") < 0) continue;
                     object v = f.GetValue(am);
-                    Debug.Log("[Chroniclaw] harness amlib: " + f.Name + " = " +
+                    Debug.Log("[ChronicleClaw] harness amlib: " + f.Name + " = " +
                               (v == null ? "null" : v.GetType().FullName));
                     IDictionary dict = v as IDictionary;
                     if (dict == null) continue;
                     int n = 0;
                     foreach (DictionaryEntry e in dict)
                     {
-                        Debug.Log("[Chroniclaw] harness amlib[" + f.Name + "] " + e.Key + " = " + e.Value);
+                        Debug.Log("[ChronicleClaw] harness amlib[" + f.Name + "] " + e.Key + " = " + e.Value);
                         if (++n >= 12) break;
                     }
                 }
             }
-            catch (Exception e) { Debug.LogWarning("[Chroniclaw] harness: amlib 失败 " + e.Message); }
+            catch (Exception e) { Debug.LogWarning("[ChronicleClaw] harness: amlib 失败 " + e.Message); }
         }
 
         static readonly string[] ActorKeys = {
@@ -638,12 +638,12 @@ namespace Chroniclaw
             try
             {
                 IList units = GameBridge.GetUnitList();
-                if (units == null || units.Count == 0) { Debug.LogWarning("[Chroniclaw] harness: 无单位可查"); return; }
+                if (units == null || units.Count == 0) { Debug.LogWarning("[ChronicleClaw] harness: 无单位可查"); return; }
 
                 object u0 = null;
                 for (int i = 0; i < units.Count; i++) { u0 = units[i]; if (u0 != null) break; }
                 if (u0 == null) return;
-                Debug.Log("[Chroniclaw] harness: actor type=" + u0.GetType().FullName);
+                Debug.Log("[ChronicleClaw] harness: actor type=" + u0.GetType().FullName);
 
                 // ① 单只单位字段普查
                 Type t = u0.GetType();
@@ -659,7 +659,7 @@ namespace Chroniclaw
                         try { v = f.GetValue(u0); } catch { continue; }
                         string s = v == null ? "null" : v.ToString();
                         if (s.Length > 60) s = s.Substring(0, 60);
-                        Debug.Log("[Chroniclaw] harness actor." + t.Name + "." + f.Name + "=" + s);
+                        Debug.Log("[ChronicleClaw] harness actor." + t.Name + "." + f.Name + "=" + s);
                     }
                     t = t.BaseType;
                 }
@@ -680,7 +680,7 @@ namespace Chroniclaw
                             object v = m.Invoke(u0, null);
                             string s = v == null ? "null" : v.ToString();
                             if (s.Length > 60) s = s.Substring(0, 60);
-                            Debug.Log("[Chroniclaw] harness actorGet." + t.Name + "." + m.Name + "()" + "=" + s);
+                            Debug.Log("[ChronicleClaw] harness actorGet." + t.Name + "." + m.Name + "()" + "=" + s);
                         }
                         catch { }
                     }
@@ -709,15 +709,15 @@ namespace Chroniclaw
                             if (v is bool && !(bool)v) continue;
                             if (v is int && (int)v == 0) continue;
                             if (v is string && string.IsNullOrEmpty((string)v)) continue;
-                            Debug.Log("[Chroniclaw] harness scan: " + name + " · " + ut.Name + "." + f.Name + "=" + v);
+                            Debug.Log("[ChronicleClaw] harness scan: " + name + " · " + ut.Name + "." + f.Name + "=" + v);
                             hits++;
                         }
                         ut = ut.BaseType;
                     }
                 }
-                Debug.Log("[Chroniclaw] harness: 扫描单位 " + scanned + "，命中 " + hits);
+                Debug.Log("[ChronicleClaw] harness: 扫描单位 " + scanned + "，命中 " + hits);
             }
-            catch (Exception e) { Debug.LogWarning("[Chroniclaw] harness: actor 普查失败 " + e.Message); }
+            catch (Exception e) { Debug.LogWarning("[ChronicleClaw] harness: actor 普查失败 " + e.Message); }
         }
 
         static string ActorName(object u)
@@ -756,12 +756,12 @@ namespace Chroniclaw
                     {
                         string k = e.Key == null ? "" : e.Key.ToString();
                         if (k.IndexOf("law", StringComparison.OrdinalIgnoreCase) < 0) continue;
-                        Debug.Log("[Chroniclaw] harness lawkey: " + k + " = " + e.Value);
+                        Debug.Log("[ChronicleClaw] harness lawkey: " + k + " = " + e.Value);
                         if (++printed >= 60) return;
                     }
                 }
             }
-            catch (Exception e) { Debug.LogWarning("[Chroniclaw] harness: lawkey 失败 " + e.Message); }
+            catch (Exception e) { Debug.LogWarning("[ChronicleClaw] harness: lawkey 失败 " + e.Message); }
         }
 
         static object FindPopulatedTile()
@@ -818,7 +818,7 @@ namespace Chroniclaw
             {
                 if (GameBridge.AssetId(powers[i]) == id) { power = powers[i]; break; }
             }
-            if (power == null) { Debug.LogWarning("[Chroniclaw] harness: 找不到神力 " + id); return; }
+            if (power == null) { Debug.LogWarning("[ChronicleClaw] harness: 找不到神力 " + id); return; }
 
             IList before = GameBridge.GetDropList();
             int n0 = before == null ? -1 : before.Count;
@@ -837,14 +837,14 @@ namespace Chroniclaw
                 MethodInfo inv = d.GetType().GetMethod("Invoke");
                 string sig = inv == null ? "?" : string.Join(",", Array.ConvertAll(inv.GetParameters(), p => p.ParameterType.Name));
                 string result = inv == null ? "签名不可读" : TryInvoke(d, MakeArgs(inv, tile, power, id));
-                Debug.Log("[Chroniclaw] harness: " + id + "." + f + "(" + sig + ") 结果=" + result +
+                Debug.Log("[ChronicleClaw] harness: " + id + "." + f + "(" + sig + ") 结果=" + result +
                           " · 掉落物 " + n0 + "→" + CountDrops());
                 DumpDrops(id + " 后");
                 break;
             }
             if (!any)
             {
-                Debug.LogWarning("[Chroniclaw] harness: " + id + " 找不到可用委托（类型=" + power.GetType().FullName + "）");
+                Debug.LogWarning("[ChronicleClaw] harness: " + id + " 找不到可用委托（类型=" + power.GetType().FullName + "）");
                 try
                 {
                     foreach (FieldInfo f in power.GetType().GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance))
@@ -852,11 +852,11 @@ namespace Chroniclaw
                             f.Name.IndexOf("click", StringComparison.OrdinalIgnoreCase) >= 0)
                         {
                             object v = f.GetValue(power);
-                            Debug.Log("[Chroniclaw] harness:   " + f.Name + " = " +
+                            Debug.Log("[ChronicleClaw] harness:   " + f.Name + " = " +
                                       (v == null ? "null" : v.GetType().Name));
                         }
                 }
-                catch (Exception e) { Debug.LogWarning("[Chroniclaw] harness: 字段枚举失败 " + e.Message); }
+                catch (Exception e) { Debug.LogWarning("[ChronicleClaw] harness: 字段枚举失败 " + e.Message); }
             }
         }
 
@@ -922,7 +922,7 @@ namespace Chroniclaw
         static void DumpDrops(string tag)
         {
             IList l = GameBridge.GetDropList();
-            if (l == null) { Debug.Log("[Chroniclaw] harness: drops[" + tag + "]=null"); return; }
+            if (l == null) { Debug.Log("[ChronicleClaw] harness: drops[" + tag + "]=null"); return; }
             StringBuilder sb = new StringBuilder();
             int n = Math.Min(20, l.Count);
             for (int i = 0; i < n; i++)
@@ -933,7 +933,7 @@ namespace Chroniclaw
                 sb.Append(GameBridge.AssetId(a != null ? a : d)).Append('/')
                   .Append(a != null ? GameBridge.AssetName(a) : "?").Append(' ');
             }
-            Debug.Log("[Chroniclaw] harness: drops[" + tag + "] " + l.Count + " → " + sb);
+            Debug.Log("[ChronicleClaw] harness: drops[" + tag + "] " + l.Count + " → " + sb);
 
             // 首次打印一件掉落物的全部字段：id 藏在哪里，靠猜没用
             if (!_dropDumped && l.Count > 0 && l[0] != null)
@@ -947,10 +947,10 @@ namespace Chroniclaw
                         object v = f.GetValue(d0);
                         string s = v == null ? "null" : v.ToString();
                         if (s.Length > 80) s = s.Substring(0, 80);
-                        Debug.Log("[Chroniclaw] harness:   drop." + f.Name + "=" + s);
+                        Debug.Log("[ChronicleClaw] harness:   drop." + f.Name + "=" + s);
                     }
                 }
-                catch (Exception e) { Debug.LogWarning("[Chroniclaw] harness: drop 字段失败 " + e.Message); }
+                catch (Exception e) { Debug.LogWarning("[ChronicleClaw] harness: drop 字段失败 " + e.Message); }
             }
         }
 

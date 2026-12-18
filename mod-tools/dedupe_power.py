@@ -23,7 +23,7 @@ import shutil
 import sys
 
 GAME = os.environ.get("WORLDBOX_HOME", r"E:/steam/steamapps/common/worldbox")
-CHRON = os.path.join(GAME, "Chroniclaws")
+CHRON = os.path.join(GAME, "ChronicleClaws")
 
 
 def iter_jsonl(world=None):

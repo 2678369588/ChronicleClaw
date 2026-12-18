@@ -4,13 +4,13 @@ using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
 
-namespace Chroniclaw
+namespace ChronicleClaw
 {
     /// <summary>
     /// 三语层（中 / EN / RU）。中文是唯一的原始记录语言（events.jsonl / 卷册永不回改），
     /// 外语只在「显示与导出」时由本类即时翻译出来。
     /// WorldBox 作者 Maxim Karpenko 是俄罗斯出生，游戏原生支持俄语且俄语玩家众多，故加俄语。
-    /// 语言状态存在 Chroniclaws/lang.txt（zh / en / ru），与设置系统解耦。
+    /// 语言状态存在 ChronicleClaws/lang.txt（zh / en / ru），与设置系统解耦。
     /// 首次运行（没有 lang.txt）时跟随游戏自身语言自动判定；之后一律以文件为准，不再自动改。
     /// </summary>
     internal static class I18n
@@ -69,7 +69,7 @@ namespace Chroniclaw
             if (ok) Save();
             try
             {
-                UnityEngine.Debug.Log("[Chroniclaw] 首次运行语言判定: " + Code + (ok ? " (已落盘)" : " (未判定，未落盘)"));
+                UnityEngine.Debug.Log("[ChronicleClaw] 首次运行语言判定: " + Code + (ok ? " (已落盘)" : " (未判定，未落盘)"));
             }
             catch { }
         }
@@ -206,8 +206,8 @@ namespace Chroniclaw
             A("四季", "Seasons", "Времена года"); A("全月名", "Full month", "Полное название"); A("关", "Off", "Выкл");
 
             // === 页眉与导航 ===
-            A("史 钳", "Chroniclaw", "Хроноклеш"); A("史钳", "Chroniclaw", "Хроноклеш");
-            A("Chroniclaw 史钳 · 世界编年史", "Chroniclaw · World Chronicle", "Хроноклеш · Мировая хроника");
+            A("史 钳", "ChronicleClaw", "Хроноклеш"); A("史钳", "ChronicleClaw", "Хроноклеш");
+            A("ChronicleClaw 史钳 · 世界编年史", "ChronicleClaw · World Chronicle", "Хроноклеш · Мировая хроника");
             A("世界编年史", "World Chronicle", "Мировая хроника"); A("编年史", "Chronicle", "Хроника"); A("收起", "Hide", "Скрыть");
             A("世 界 史", "WORLD HISTORY", "ИСТОРИЯ МИРА"); A("神 鉴", "GAZETTEER", "СПРАВОЧНИК"); A("设 置", "SETTINGS", "НАСТРОЙКИ");
             A("王 国", "KINGDOMS", "КОРОЛЕВСТВА"); A("城 市", "CITIES", "ГОРОДА"); A("群 体", "GROUPS", "ГРУППЫ");
