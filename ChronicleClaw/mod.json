@@ -1,8 +1,8 @@
 {
   "name": "ChronicleClaw · World Chronicle 世界编年史",
   "author": "2678369588",
-  "version": "0.3.1",
-  "description": "A code mod that writes a world's history in WorldBox as a trilingual chronicle (Chinese / English / Russian): kingdoms rising and falling, successions, wars and diplomacy, cities founded and destroyed, world laws and god powers, disasters and divine edits, kept in volumes by era. Full-text search, click an entry to jump to its location, a gazetteer, and export. Append-only records with WAL and crash recovery. Code written with AI assistance under the author's direction. / 把 WorldBox 的世界历史写成三语编年史：王国兴亡、王位更替、战争外交、城市建毁、法则与神力、灾变与神之编辑，按纪元分卷；可全文搜索、点条目跳地图，另附神鉴与导出。记录只追加写入，带 WAL，崩溃后可恢复。代码在作者指导下由 AI 辅助编写。",
+  "version": "0.4.0",
+  "description": "A code mod that writes a world's history in WorldBox as a trilingual chronicle (Chinese / English / Russian): kingdoms rising and falling, successions, wars, alliances and plots, cities founded and destroyed, armies and their captains, books written and lost, world laws and god powers, disasters and divine edits (traits, equipment, decisions, faith, bloodlines), kept in volumes by era. Full-text search, click an entry to jump to its location, a gazetteer with the game's own descriptions for kingdoms, cities, groups and people, categorized biographies, and export. Append-only records with WAL and crash recovery. Code written with AI assistance under the author's direction. / 把 WorldBox 的世界历史写成三语编年史：王国兴亡、王位更替、战争外交、联盟与阴谋、城市建毁、军队编成与易将、典籍著述、法则与神力、灾变与神之编辑（特质、装备、心志、信仰、血脉），按纪元分卷；可全文搜索、点条目跳地图，神鉴收录游戏原生的描述、格言与属性，人物小传分栏目，另附导出。记录只追加写入，带 WAL，崩溃后可恢复。代码在作者指导下由 AI 辅助编写。",
   "RepoUrl": "https://github.com/2678369588/ChronicleClaw",
   "iconPath": "icon.png"
 }

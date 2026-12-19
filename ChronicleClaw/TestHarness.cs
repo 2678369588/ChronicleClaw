@@ -34,6 +34,12 @@ namespace ChronicleClaw
             {
                 if (File.Exists(Path.Combine(Chronicler.RootDir, "_disaster_test.on")))
                     Chronicler.SetCfg("power_death_threshold", "1", false);   // 只为诊断，降低阈值后照常投放神力
+                if (File.Exists(Path.Combine(Chronicler.RootDir, "_richdump.on")))
+                {
+                    DumpRich();
+                    Debug.Log("[ChronicleClaw] harness: rich dump 结束");
+                    return;
+                }
                 if (File.Exists(Path.Combine(Chronicler.RootDir, "_deepdump.on")))
                 {
                     DumpDeep();
@@ -87,6 +93,12 @@ namespace ChronicleClaw
                     Chronicler.DiscardCurrent(); Chronicler.DiscardCurrent(); Chronicler.DiscardCurrent();
                     wf.SetValue(null, orig);
                     Debug.Log("[ChronicleClaw] harness: 归档/抹除诊断结束");
+                    return;
+                }
+                if (File.Exists(Path.Combine(Chronicler.RootDir, "_eqdiag.on")))
+                {
+                    DiagEquipFollow();
+                    Debug.Log("[ChronicleClaw] harness: 装备/跟随诊断结束");
                     return;
                 }
             }
@@ -955,5 +967,460 @@ namespace ChronicleClaw
         }
 
         static bool _dropDumped;
+
+        // ---------- 2026-12-19：神鉴扩写 / 联盟 / 计划 的读口普查 ----------
+
+        static object StaticMember(Type t, string name)
+        {
+            if (t == null) return null;
+            try
+            {
+                FieldInfo f = t.GetField(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+                return f == null ? null : f.GetValue(null);
+            }
+            catch { return null; }
+        }
+
+        static string RichFields(object o, int max)
+        {
+            if (o == null) return "null";
+            StringBuilder sb = new StringBuilder();
+            int n = 0;
+            foreach (FieldInfo f in GameBridge.SafeFields(o.GetType()))
+            {
+                if (n++ > max) { sb.Append("..."); break; }
+                object v = null;
+                try { v = f.GetValue(o); } catch { continue; }
+                string vs;
+                if (v == null) vs = "null";
+                else if (v is string) { vs = "\"" + (string)v + "\""; if (vs.Length > 100) vs = vs.Substring(0, 100) + "…\""; }
+                else if (v is IEnumerable && !(v is string))
+                {
+                    int c = 0; List<string> els = new List<string>();
+                    try
+                    {
+                        foreach (object el in (IEnumerable)v)
+                        {
+                            c++;
+                            if (c > 6) break;
+                            if (el == null) { els.Add("null"); continue; }
+                            string en = el.GetType().IsPrimitive || el is string ? el.ToString()
+                                      : (GameBridge.AssetName(el) + "#" + GameBridge.AssetId(el));
+                            if (en.Length > 48) en = en.Substring(0, 48);
+                            els.Add(en);
+                        }
+                    }
+                    catch { }
+                    vs = "<" + c + ">[" + string.Join(",", els.ToArray()) + "]";
+                }
+                else if (v.GetType().IsPrimitive || v.GetType().IsEnum) vs = v.ToString();
+                else vs = "(" + v.GetType().Name + ")";
+                if (vs.Length > 110) vs = vs.Substring(0, 110);
+                sb.Append(f.Name).Append('=').Append(vs).Append("; ");
+            }
+            return sb.ToString();
+        }
+
+        static string RichMethods(object o, string[] keys)
+        {
+            if (o == null) return "";
+            List<string> names = new List<string>();
+            try
+            {
+                foreach (MethodInfo m in o.GetType().GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance))
+                {
+                    if (m.GetParameters().Length != 0) continue;
+                    if (m.ReturnType != typeof(string) && m.ReturnType != typeof(int) && m.ReturnType != typeof(bool) && m.ReturnType != typeof(float)) continue;
+                    string low = m.Name.ToLowerInvariant();
+                    if (keys != null && keys.Length > 0)
+                    {
+                        bool hit = false;
+                        foreach (string k in keys) if (low.IndexOf(k, StringComparison.Ordinal) >= 0) { hit = true; break; }
+                        if (!hit) continue;
+                    }
+                    names.Add(m.Name + "():" + m.ReturnType.Name);
+                }
+            }
+            catch { }
+            return string.Join(" ", names.ToArray());
+        }
+
+        /// <summary>从管理器里取列表：.list / _list / 本身就是 IEnumerable / getList()。</summary>
+        static IEnumerable RichListOf(object mgr)
+        {
+            if (mgr == null) return null;
+            try
+            {
+                Type t = mgr.GetType();
+                foreach (string fn in new[] { "list", "_list" })
+                {
+                    FieldInfo f = t.GetField(fn, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                    if (f != null) { IEnumerable e = f.GetValue(mgr) as IEnumerable; if (e != null) return e; }
+                }
+                IEnumerable self = mgr as IEnumerable;
+                if (self != null) return self;
+                object gl = GameBridge.Call(mgr, "getList");
+                return gl as IEnumerable;
+            }
+            catch { return null; }
+        }
+
+        static void DumpRich()
+        {
+            StringBuilder sb = new StringBuilder();
+            try
+            {
+                // ---- 1) MetaTypeAsset.reports（各类型的「描述句」报告 id 表） ----
+                Type mtl = GameBridge.FindTypePublic("MetaTypeLibrary");
+                sb.AppendLine("### 1. MetaTypeLibrary 静态字段 reports");
+                if (mtl != null)
+                {
+                    foreach (string k in new[] { "kingdom", "city", "religion", "culture", "language", "clan", "alliance", "plot", "war", "unit", "subspecies", "army" })
+                    {
+                        try
+                        {
+                            FieldInfo f = mtl.GetField(k, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+                            if (f == null) { sb.AppendLine(k + ": <无字段>"); continue; }
+                            object mta = f.GetValue(null);
+                            object rep = GameBridge.Get(mta, "reports");
+                            List<string> ids = new List<string>();
+                            IEnumerable ie = rep as IEnumerable;
+                            if (ie != null) foreach (object x in ie) ids.Add(x == null ? "null" : x.ToString());
+                            sb.AppendLine(k + ": " + (ids.Count == 0 ? "(空)" : string.Join(", ", ids.ToArray())));
+                        }
+                        catch (Exception e) { sb.AppendLine(k + ": EX " + e.Message); }
+                    }
+                }
+
+                // ---- 2) MetaTextReport 资产：id / 颜色 / 代理签名 ----
+                sb.AppendLine();
+                sb.AppendLine("### 2. meta_text_report_library 资产与 report_action 签名");
+                Type am = GameBridge.FindTypePublic("AssetManager");
+                object lib = StaticMember(am, "meta_text_report_library");
+                if (lib == null) sb.AppendLine("library=null");
+                else
+                {
+                    IEnumerable all = null;
+                    try { all = GameBridge.Call(lib, "getList") as IEnumerable; } catch { }
+                    int count = 0;
+                    if (all != null)
+                    {
+                        foreach (object a in all)
+                        {
+                            if (a == null) continue;
+                            count++;
+                            string sig = "";
+                            try
+                            {
+                                object act = GameBridge.Get(a, "report_action");
+                                if (act != null)
+                                {
+                                    MethodInfo inv = act.GetType().GetMethod("Invoke");
+                                    if (inv != null)
+                                    {
+                                        List<string> ps = new List<string>();
+                                        foreach (ParameterInfo p in inv.GetParameters()) ps.Add(p.ParameterType.Name + " " + p.Name);
+                                        sig = "(" + string.Join(", ", ps.ToArray()) + ")->" + inv.ReturnType.Name;
+                                    }
+                                    else sig = "delegateType=" + act.GetType().Name;
+                                }
+                                else sig = "action=null";
+                            }
+                            catch (Exception e) { sig = "EX " + e.Message; }
+                            string id = GameBridge.AssetId(a);
+                            sb.AppendLine("report id=" + id + " color=" + GameBridge.Str(a, "color", "") + " amount=" + GameBridge.Int(a, "amount", -1) + " " + sig);
+                        }
+                    }
+                    sb.AppendLine("共 " + count + " 条");
+                }
+
+                // ---- 3) 各群体/王国/城市对象结构 ----
+                sb.AppendLine();
+                sb.AppendLine("### 3. 运行时对象结构");
+                object box = GameBridge.MapBox();
+                if (box != null)
+                {
+                    IList ks = GameBridge.GetList("kingdoms", "Kingdom");
+                    object k0 = null;
+                    if (ks != null)
+                        for (int i = 0; i < ks.Count; i++)
+                            if (ks[i] != null && GameBridge.IsRealm(ks[i])) { k0 = ks[i]; break; }
+                    DumpRichObj(sb, "kingdom", k0);
+
+                    object c0 = null;
+                    IList cs = GameBridge.GetList("cities", "City");
+                    if (cs != null && cs.Count > 0) c0 = cs[0];
+                    DumpRichObj(sb, "city", c0);
+
+                    // 群体：按字段类型名匹配（同 DiffGroups）
+                    foreach (FieldInfo f in GameBridge.SafeFields(box.GetType()))
+                    {
+                        string ft = f.FieldType.Name.ToLowerInvariant();
+                        string kind = "";
+                        foreach (string k in new[] { "religion", "culture", "language", "clan" })
+                            if (ft.Contains(k)) { kind = k; break; }
+                        if (kind.Length == 0) continue;
+                        object mgr = null; try { mgr = f.GetValue(box); } catch { }
+                        IEnumerable coll = RichListOf(mgr);
+                        if (coll == null) { sb.AppendLine(kind + ": 列表 null (field=" + f.Name + " type=" + f.FieldType.Name + ")"); continue; }
+                        object first = null; int n = 0;
+                        foreach (object it in coll) { n++; if (first == null) first = it; }
+                        sb.AppendLine("-- " + kind + " 字段=" + f.Name + " 类型=" + f.FieldType.Name + " 数量=" + n);
+                        DumpRichObj(sb, kind, first);
+                    }
+
+                    // 联盟 / 计划的管理器字段
+                    foreach (FieldInfo f in GameBridge.SafeFields(box.GetType()))
+                    {
+                        string low = f.Name.ToLowerInvariant();
+                        if (low.IndexOf("alliance") < 0 && low.IndexOf("plot") < 0) continue;
+                        object mgr = null; try { mgr = f.GetValue(box); } catch { }
+                        sb.AppendLine("-- MapBox." + f.Name + " 声明类型=" + f.FieldType.Name + " 实际=" + (mgr == null ? "null" : mgr.GetType().FullName));
+                        if (mgr == null) continue;
+                        sb.AppendLine("   字段: " + RichFields(mgr, 30));
+                        sb.AppendLine("   方法: " + RichMethods(mgr, new[] { "get", "list", "count", "all" }));
+                        IEnumerable coll = RichListOf(mgr);
+                        if (coll == null) { sb.AppendLine("   (列表取不出)"); continue; }
+                        int n = 0; object first = null;
+                        foreach (object it in coll) { n++; if (first == null) first = it; }
+                        sb.AppendLine("   元素数=" + n);
+                        if (first != null)
+                        {
+                            sb.AppendLine("   元素类型=" + first.GetType().FullName);
+                            sb.AppendLine("   元素字段: " + RichFields(first, 40));
+                            sb.AppendLine("   元素方法: " + RichMethods(first, new[] { "name", "get", "motto", "type", "state", "desc" }));
+                            object md = null; try { md = GameBridge.Call(first, "getMetaData"); } catch { }
+                            if (md != null) sb.AppendLine("   getMetaData(" + md.GetType().Name + "): " + RichFields(md, 40));
+                        }
+                    }
+                }
+
+                // ---- 4) 单位字段与方法 ----
+                sb.AppendLine();
+                sb.AppendLine("### 4. 单位");
+                try
+                {
+                    IList units = GameBridge.GetUnitList();
+                    if (units != null)
+                    {
+                        int shown = 0;
+                        for (int i = 0; i < units.Count && shown < 2 && i < 500; i++)
+                        {
+                            object u = units[i];
+                            if (u == null) continue;
+                            string nm = GameBridge.Str(u, "name", "");
+                            object nmo = null; try { nmo = GameBridge.Call(u, "getName"); } catch { }
+                            if (nmo != null) nm = nmo.ToString();
+                            if (string.IsNullOrEmpty(nm)) continue;
+                            shown++;
+                            sb.AppendLine("-- unit " + shown + " 类型=" + u.GetType().FullName + " name=" + nm);
+                            sb.AppendLine("   字段: " + RichFields(u, 50));
+                            sb.AppendLine("   文本方法: " + RichMethods(u, new[] { "age", "king", "leader", "head", "prof", "job", "city", "army", "favorite", "possess", "name", "trait", "happ", "alive", "dead", "sex", "subspecies" }));
+                            object d = null; try { d = GameBridge.Get(u, "data"); } catch { }
+                            if (d != null) sb.AppendLine("   data(" + d.GetType().Name + "): " + RichFields(d, 60));
+                            object meta = null; try { meta = GameBridge.Call(u, "getMetaData"); } catch { }
+                            if (meta != null) sb.AppendLine("   metadata(" + meta.GetType().Name + "): " + RichFields(meta, 30));
+                        }
+                    }
+                }
+                catch (Exception e) { sb.AppendLine("unit EX " + e.Message); }
+
+                // ---- 5) 计划资产库 ----
+                sb.AppendLine();
+                sb.AppendLine("### 5. plots_library 资产");
+                object plib = StaticMember(am, "plots_library");
+                if (plib == null) sb.AppendLine("plots_library=null");
+                else
+                {
+                    IEnumerable all = null;
+                    try { all = GameBridge.Call(plib, "getList") as IEnumerable; } catch { }
+                    int n = 0;
+                    if (all != null)
+                        foreach (object a in all)
+                        {
+                            if (a == null) continue;
+                            n++;
+                            string id = GameBridge.AssetId(a);
+                            if (n <= 60)
+                                sb.AppendLine("plot asset id=" + id + " name=[" + GameBridge.AssetName(a) + "] locName=[" + GameBridge.LocText("plot_" + id + "_name") + "] locDesc=[" + GameBridge.LocText("plot_" + id + "_desc") + "]");
+                        }
+                    sb.AppendLine("共 " + n + " 个计划资产");
+                }
+            }
+            catch (Exception e) { sb.AppendLine("DumpRich EX " + e); }
+            try
+            {
+                File.WriteAllText(Path.Combine(Chronicler.RootDir, "_richdump.txt"), sb.ToString(), Encoding.UTF8);
+            }
+            catch (Exception e) { Debug.LogWarning("[ChronicleClaw] richdump write: " + e.Message); }
+        }
+
+        static void DumpRichObj(StringBuilder sb, string tag, object o)
+        {
+            if (o == null) { sb.AppendLine("-- " + tag + ": null"); return; }
+            sb.AppendLine("-- " + tag + " 类型=" + o.GetType().FullName);
+            sb.AppendLine("   字段: " + RichFields(o, 60));
+            sb.AppendLine("   文本方法: " + RichMethods(o, new[] { "name", "motto", "quote", "text", "desc", "report", "opinion", "mood", "happ", "age", "get" }));
+            object d = null; try { d = GameBridge.Get(o, "data"); } catch { }
+            if (d != null) sb.AppendLine("   data(" + d.GetType().Name + "): " + RichFields(d, 60));
+            object md = null; try { md = GameBridge.Call(o, "getMetaData"); } catch { }
+            if (md != null)
+            {
+                sb.AppendLine("   metadata(" + md.GetType().Name + "): " + RichFields(md, 60));
+                sb.AppendLine("   metadata 文本方法: " + RichMethods(md, new[] { "name", "motto", "quote", "text", "desc", "report", "sentence", "opinion", "mood", "happy" }));
+            }
+        }
+
+        // ---------- 装备 / 跟随 读口诊断（_eqdiag.on + F8）----------
+        // 排查「神之编辑·装备不入史」「地图跟随不入史」：把每只有名单位的
+        // equipment 对象、六槽 _item、getAsset()、EquipSigOf 结果、isCameraFollowingUnit 一次拍全。
+        static void DiagEquipFollow()
+        {
+            try
+            {
+                object box = GameBridge.MapBox();
+                IList units = GameBridge.GetUnitList();
+                Debug.Log("[ChronicleClaw] eqdiag: unitList=" + (units == null ? -1 : units.Count) + " box=" + (box != null));
+                if (units == null) return;
+                MethodInfo sigOf = typeof(Chronicler).GetMethod("EquipSigOf", BindingFlags.NonPublic | BindingFlags.Static);
+                MethodInfo itemNameM = typeof(Chronicler).GetMethod("ItemName", BindingFlags.NonPublic | BindingFlags.Static);
+                MethodInfo godCares = typeof(Chronicler).GetMethod("GodCares", BindingFlags.NonPublic | BindingFlags.Static);
+                string[] slots = { "helmet", "armor", "weapon", "boots", "ring", "amulet" };
+
+                Type mcT = GameBridge.FindTypePublic("MoveCamera");
+                object cam = mcT == null ? null : mcT.GetField("instance", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+                FieldInfo fuF = mcT == null ? null : mcT.GetField("_focus_unit", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+                Debug.Log("[ChronicleClaw] eqdiag: MoveCamera=" + (cam != null) + " focus_unit=" + (fuF == null ? "?" : (fuF.GetValue(null) == null ? "null" : fuF.GetValue(null).GetType().Name)));
+
+                object target = null, weaponOwner = null, sampleItem = null;
+                int n = 0;
+                for (int i = 0; i < units.Count && n < 15; i++)
+                {
+                    object u = units[i];
+                    if (u == null) continue;
+                    object md = GameBridge.Get(u, "metadata");
+                    string nm = md == null ? "" : GameBridge.Str(md, "name", "");
+                    n++;
+                    if (target == null) target = u;
+                    if (weaponOwner == null && !string.IsNullOrEmpty(nm)) weaponOwner = u;
+                    StringBuilder sb = new StringBuilder();
+                    object eq = GameBridge.Get(u, "equipment");
+                    object[] args = new object[] { u, null };
+                    string sig = "";
+                    try { sig = (string)sigOf.Invoke(null, args); } catch (Exception e) { sig = "EX:" + e.Message; }
+                    object fav = GameBridge.Call(u, "isFavorite");
+                    object pv = GameBridge.Get(u, "_has_status_possessed");
+                    object fo = GameBridge.Call(u, "isCameraFollowingUnit");
+                    bool gc = false;
+                    try { gc = (bool)godCares.Invoke(null, new object[] { u }); } catch { }
+                    sb.Append("[ChronicleClaw] eqdiag U:").Append(GameBridge.Call(u, "getID")).Append(" ").Append(nm)
+                      .Append(" eq=").Append(eq == null ? "NULL" : eq.GetType().Name)
+                      .Append(" fav=").Append(fav).Append(" poss=").Append(pv).Append(" follow=").Append(fo).Append(" cares=").Append(gc)
+                      .Append(" sig=[").Append((sig ?? "").Replace('\u0001', '|').Replace('\u0002', '=')).Append("]");
+                    if (eq != null)
+                    {
+                        foreach (string slot in slots)
+                        {
+                            object s = null; object it = null;
+                            try { s = GameBridge.Get(eq, slot); } catch { }
+                            if (s == null) { sb.Append(" ").Append(slot).Append("=<null>"); continue; }
+                            try { it = GameBridge.Get(s, "_item"); } catch { }
+                            if (it == null) { sb.Append(" ").Append(slot).Append("=-"); continue; }
+                            object asset = GameBridge.Call(it, "getAsset");
+                            string an = "";
+                            try { an = (string)itemNameM.Invoke(null, new object[] { it, "?" }); } catch (Exception e) { an = "EX:" + e.Message; }
+                            sb.Append(" ").Append(slot).Append("=it[").Append(it.GetType().Name)
+                              .Append(",getID=").Append(GameBridge.Call(it, "getID"))
+                              .Append(",asset=").Append(asset == null ? "null" : asset.GetType().Name + ":" + GameBridge.AssetId(asset) + ":" + GameBridge.AssetName(asset))
+                              .Append(",ItemName=").Append(an).Append("]");
+                            if (sampleItem == null) sampleItem = it;
+                            if (weaponOwner == null && box != null) weaponOwner = u;
+                        }
+                    }
+                    Debug.Log(sb.ToString());
+                    if (target == null) target = u;
+                }
+
+                // 跟随：直接调 MapBox.followUnit(target)，看 _focus_unit / isCameraFollowingUnit 是否变 true
+                if (target != null && box != null && mcT != null)
+                {
+                    try
+                    {
+                        MethodInfo follow = box.GetType().GetMethod("followUnit", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                        follow.Invoke(box, new object[] { target });
+                        object after = fuF == null ? null : fuF.GetValue(null);
+                        Debug.Log("[ChronicleClaw] eqdiag follow: after _focus_unit=" + (after == null ? "null" : after.GetType().Name + "#" + GameBridge.Call(after, "getID"))
+                            + " targetFollow=" + GameBridge.Call(target, "isCameraFollowingUnit")
+                            + " sameRef=" + ReferenceEquals(after, target));
+                    }
+                    catch (Exception e) { Debug.LogWarning("[ChronicleClaw] eqdiag follow EX " + e); }
+                }
+
+                // 让 target 成为「神在乎」的单位（标最爱）→ recordable=true，才能验证装备入史
+                if (target != null)
+                {
+                    try
+                    {
+                        object fv = GameBridge.Call(target, "isFavorite");
+                        if (!(fv is bool && (bool)fv)) GameBridge.Call(target, "switchFavorite");
+                        bool gc2 = false; try { gc2 = (bool)godCares.Invoke(null, new object[] { target }); } catch { }
+                        Debug.Log("[ChronicleClaw] eqdiag fav: target isFavorite=" + GameBridge.Call(target, "isFavorite") + " cares=" + gc2);
+                    }
+                    catch (Exception e) { Debug.LogWarning("[ChronicleClaw] eqdiag fav EX " + e.Message); }
+                }
+
+                // 装备：造一件 Item 装到 target 的装备栏（调 ActorEquipment.setItem），看签名变不变
+                if (target != null && box != null)
+                {
+                    try
+                    {
+                        object itemMgr = GameBridge.Get(box, "items");
+                        object itemAsset = null;
+                        Type amT = GameBridge.FindTypePublic("AssetManager");
+                        object am = amT == null ? null : amT.GetField("items", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+                        object libList = am == null ? null : GameBridge.Get(am, "list");
+                        IList al = libList as IList;
+                        Debug.Log("[ChronicleClaw] eqdiag itemAssetLib: itemMgr=" + (itemMgr != null) + " am=" + (am != null) + " list=" + (al == null ? "null" : al.Count.ToString()));
+                        if (al != null)
+                        {
+                            for (int i = 0; i < al.Count; i++)
+                            {
+                                object a = al[i];
+                                if (a == null) continue;
+                                string aid = GameBridge.AssetId(a);
+                                if (!string.IsNullOrEmpty(aid) && (aid.IndexOf("sword", StringComparison.OrdinalIgnoreCase) >= 0 || aid.IndexOf("armor", StringComparison.OrdinalIgnoreCase) >= 0)) { itemAsset = a; break; }
+                                if (itemAsset == null) itemAsset = a;
+                            }
+                        }
+                        object item = null;
+                        if (itemMgr != null && itemAsset != null)
+                        {
+                            MethodInfo nm2 = null;
+                            foreach (MethodInfo mm in itemMgr.GetType().GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance))
+                                if (mm.Name == "newItem" && mm.GetParameters().Length == 1) { nm2 = mm; break; }
+                            if (nm2 != null) item = nm2.Invoke(itemMgr, new object[] { itemAsset });
+                        }
+                        Debug.Log("[ChronicleClaw] eqdiag item make: asset=" + (itemAsset == null ? "null" : GameBridge.AssetId(itemAsset) + " name=" + GameBridge.AssetName(itemAsset)) + " item=" + (item == null ? "null" : item.GetType().Name + "#" + GameBridge.Call(item, "getID")));
+                        if (item != null)
+                        {
+                            object eq = GameBridge.Get(target, "equipment");
+                            MethodInfo setItem = eq.GetType().GetMethod("setItem", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                            object[] args0 = new object[] { target, null };
+                            string before = (string)sigOf.Invoke(null, args0);
+                            setItem.Invoke(eq, new object[] { item, target });
+                            object[] args1 = new object[] { target, null };
+                            string after = (string)sigOf.Invoke(null, args1);
+                            object[] args2 = new object[1];
+                            string nmRes = "";
+                            try { nmRes = (string)itemNameM.Invoke(null, new object[] { item, GameBridge.Call(item, "getID") }); } catch (Exception e) { nmRes = "EX:" + e.Message; }
+                            Debug.Log("[ChronicleClaw] eqdiag equip test: before=[" + (before ?? "").Replace('\u0001', '|').Replace('\u0002', '=') + "] after=[" +
+                                      (after ?? "").Replace('\u0001', '|').Replace('\u0002', '=') + "] ItemName=[" + nmRes + "]");
+                        }
+                    }
+                    catch (Exception e) { Debug.LogWarning("[ChronicleClaw] eqdiag equip EX " + e); }
+                }
+            }
+            catch (Exception e) { Debug.LogWarning("[ChronicleClaw] eqdiag 异常 " + e); }
+        }
     }
 }

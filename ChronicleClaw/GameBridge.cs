@@ -1245,6 +1245,49 @@ namespace ChronicleClaw
                    Str(msg, "special1") + "|" + Str(msg, "special2");
         }
 
+        /// <summary>取静态字段（AssetManager.plots_library / meta_text_report_library 这类静态单例库）。</summary>
+        internal static object StaticField(string typeName, string fieldName)
+        {
+            try
+            {
+                Type t = FindTypePublic(typeName);
+                if (t == null) return null;
+                FieldInfo f = null;
+                Type cur = t;
+                while (cur != null && f == null)
+                {
+                    f = cur.GetField(fieldName, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly);
+                    cur = cur.BaseType;
+                }
+                return f == null ? null : f.GetValue(null);
+            }
+            catch { return null; }
+        }
+
+        internal static float Float(object o, string member, float fb)
+        {
+            if (o == null) return fb;
+            object v = Get(o, member);
+            if (v == null) return fb;
+            try { return Convert.ToSingle(v); } catch { return fb; }
+        }
+
+        internal static float DeepFloat(object o, string member, float fb)
+        {
+            if (o == null) return fb;
+            object v = Deep(o, member);
+            if (v == null) return fb;
+            try { return Convert.ToSingle(v); } catch { return fb; }
+        }
+
+        internal static long DeepLong(object o, string member, long fb)
+        {
+            if (o == null) return fb;
+            object v = Deep(o, member);
+            if (v == null) return fb;
+            try { return Convert.ToInt64(v); } catch { return fb; }
+        }
+
         internal static string SelfCheckReport()
         {
             System.Text.StringBuilder sb = new System.Text.StringBuilder();

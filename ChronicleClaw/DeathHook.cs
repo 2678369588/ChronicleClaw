@@ -103,10 +103,10 @@ namespace ChronicleClaw
             return null;
         }
 
-        static void OnActorDied(object __instance)
+        static void OnActorDied(object __instance, object[] __args)
         {
             // Harmony 已吞掉 Postfix 异常，但这里仍兜一层，绝不能影响游戏原死亡流程。
-            try { Chronicler.NotifyActorDeathFromHook(__instance); }
+            try { Chronicler.NotifyActorDeathFromHook(__instance, __args); }
             catch { }
         }
     }

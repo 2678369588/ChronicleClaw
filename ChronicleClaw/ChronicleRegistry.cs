@@ -286,6 +286,36 @@ namespace ChronicleClaw
             return _rows.TryGetValue(id, out r) ? r : null;
         }
 
+        internal static bool Exists(string id)
+        {
+            return !string.IsNullOrEmpty(id) && _rows.ContainsKey(id);
+        }
+
+        /// <summary>只在值为非空时写入（可选字段用，避免把已有的清掉）。</summary>
+        internal static void SetIf(string id, string key, string val)
+        {
+            if (string.IsNullOrEmpty(val)) return;
+            SetAttr(id, key, val);
+        }
+
+        /// <summary>改一条已有档案的属性；val 为空则删掉该键。找不到行就静默返回（不凭空虚建）。</summary>
+        internal static void SetAttr(string id, string key, string val)
+        {
+            if (string.IsNullOrEmpty(id) || string.IsNullOrEmpty(key)) return;
+            Row r;
+            if (!_rows.TryGetValue(id, out r)) return;
+            if (string.IsNullOrEmpty(val))
+            {
+                for (int i = 0; i < r.attr.Count; i++)
+                    if (r.attr[i].k == key) { r.attr.RemoveAt(i); _dirty = true; _ver++; return; }
+                return;
+            }
+            if (r.Get(key) == val) return;
+            r.Set(key, val);
+            _dirty = true;
+            _ver++;
+        }
+
         /// <summary>群体 id → 名字（王国/城市的社会字段是 id，不是对象）。
         /// 已消散的群体也在档里，所以老国教的国亡之后仍能显示名字。</summary>
         internal static string GroupName(string kind, int id)
@@ -378,6 +408,8 @@ namespace ChronicleClaw
             if (y >= 0) r.last = y;
             r.state = StateAlive;
             r.death = -1;
+            // 军队与联盟是精心挑选的实体：不设门槛，见即收录（且亡后留档）
+            if (kind == "army" || kind == "alliance") r.Set("keep", "1");
             r.AddAlias(r.name);
             if (!string.IsNullOrEmpty(name)) r.name = name;
             if (members >= 0) r.Set("members", members.ToString());
@@ -472,12 +504,14 @@ namespace ChronicleClaw
             _ver++;
         }
 
-        static string PrefixOf(string kind)
+        internal static string PrefixOf(string kind)
         {
             if (kind == "religion") return "R:";
             if (kind == "culture") return "Cu:";
             if (kind == "language") return "L:";
             if (kind == "clan") return "Cl:";
+            if (kind == "army") return "Am:";
+            if (kind == "alliance") return "Al:";
             return kind + ":";
         }
 
@@ -567,12 +601,22 @@ namespace ChronicleClaw
             return n;
         }
 
+        /// <summary>某类全部行的拷贝（不经 Rows 的收录门槛/缓存，供人物志等后台逻辑遍历）。</summary>
+        internal static List<Row> AllOfKind(string kind)
+        {
+            List<Row> l = new List<Row>();
+            foreach (KeyValuePair<string, Row> kv in _rows)
+                if (kv.Value.kind == kind) l.Add(kv.Value);
+            return l;
+        }
+
         internal static string StateText(Row r)
         {
             if (r.kind == KindActor)
                 return r.state == StateDead ? "卒 " + r.death.ToString("N0") : "在世";
             if (r.state == StateAlive) return "存续";
-            string verb = r.kind == KindKingdom ? "亡 " : r.kind == KindCity ? "毁 " : "散 ";
+            string verb = r.kind == KindKingdom ? "亡 " : r.kind == KindCity ? "毁 " :
+                          (r.sub == "army" || r.sub == "alliance") ? "解 " : "散 ";
             return r.death >= 0 ? verb + r.death.ToString("N0") : "已亡";
         }
 

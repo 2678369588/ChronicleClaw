@@ -36,8 +36,9 @@ namespace ChronicleClaw
         int _century = -1;     // -1 全部
         int _cfgGroup = 0;     // 设置页左分类
         int _gaze = 0;         // 0 王国 1 城市 2 群体 3 人物
-        int _gsub = 0;         // 群体的四个子标签：氏族/宗教/文化/语言
+        int _gsub = 0;         // 群体的子标签：氏族/宗教/文化/语言/军队/联盟
         bool _gsubOpen = true; // 群体子标签是否展开（点「群 体」可收起）
+        string _bioCat = "";   // 人物志栏目："" 全部 / king / leader / warrior / strong / longevity / wealthy / fertile / renowned / miracle
         bool _cfgResetArm;     // 「恢复初始设置」二次确认中（防误点清空配置）
 
         // ---- 设置槽位小窗 ----
@@ -58,13 +59,17 @@ namespace ChronicleClaw
         bool _diagTab;         // 诊断模式下已切到神鉴（只切一次）
         bool _diagSel;         // 诊断模式下自动打开第一条（渲染自测用，只一次）
         int _diagGaze = -1;    // 诊断：进哪一大类（-1 不指定）
+        int _diagGsub = -1;    // 诊断：群体子标签
+        string _diagBioCat = "";   // 诊断：人物栏目
         int _diagTabIdx = -1;  // 诊断：进哪一页（-1 不指定）
         int _diagFont;         // 诊断：覆盖字号（0 不覆盖）
         bool _diagList;        // 诊断：只列目录、不自动打开条目
-        static readonly string[] GazeGroupNames = { "氏 族", "宗 教", "文 化", "语 言" };
-        static readonly string[] GazeGroupKinds = { "clan", "religion", "culture", "language" };
+        static readonly string[] GazeGroupNames = { "氏 族", "宗 教", "文 化", "语 言", "军 队", "联 盟" };
+        static readonly string[] GazeGroupKinds = { "clan", "religion", "culture", "language", "army", "alliance" };
         int _bio = -1;         // 当前选中的列传
         string _bioStamp = "";
+        int _bioVer = -1;      // 实时刷新：上次建人物志时的档案版本
+        float _bioBuildAt;     // 上次建人物志的时刻
         Vector2 _scrollBody, _scrollLeft;
 
         // ---- 检索 / 跳地图 ----
@@ -410,6 +415,8 @@ namespace ChronicleClaw
             {
                 _tab = 1; _diagTab = true; ReadDiagOptions();
                 if (_diagGaze >= 0) _gaze = _diagGaze;
+                if (_diagGsub >= 0) _gsub = Mathf.Clamp(_diagGsub, 0, GazeGroupKinds.Length - 1);
+                if (!string.IsNullOrEmpty(_diagBioCat)) _bioCat = _diagBioCat;
                 if (_diagTabIdx >= 0) _tab = _diagTabIdx;
             }
             if (_icon == null && Time.unscaledTime - _iconLastTry > 5f)
@@ -502,6 +509,10 @@ namespace ChronicleClaw
                 string t = File.ReadAllText(p);
                 Match m = Regex.Match(t, "gaze\\s*=\\s*(\\d)");
                 if (m.Success) _diagGaze = Mathf.Clamp(int.Parse(m.Groups[1].Value), 0, 3);
+                m = Regex.Match(t, "gsub\\s*=\\s*(\\d)");
+                if (m.Success) _diagGsub = Mathf.Clamp(int.Parse(m.Groups[1].Value), 0, 5);
+                m = Regex.Match(t, "biocat\\s*=\\s*([a-z]+)");
+                if (m.Success) _diagBioCat = m.Groups[1].Value;
                 Match mt = Regex.Match(t, "tab\\s*=\\s*(\\d)");
                 if (mt.Success) _diagTabIdx = Mathf.Clamp(int.Parse(mt.Groups[1].Value), 0, 2);
                 m = Regex.Match(t, "font\\s*=\\s*(\\d+)");
@@ -592,6 +603,49 @@ namespace ChronicleClaw
             }
         }
 
+        // ---- 入口按钮「描边」试做（2026-12-20）----
+        // 执笔蟹剪影向外扩一圈描边、「史 钳」文字八邻位描边。只在绘制时叠色，不改素材文件；
+        // 若观感不好：ClawIconOutline 改 0、ClawTextOutline 改 false 即恢复原样（亦见 backup/2026-12-20_pre-outline）。
+        static readonly float ClawIconOutline = 2f;    // 图标描边半径（屏幕像素）；0 = 关
+        static readonly bool ClawTextOutline = true;   // 「史 钳」文字描边；false = 关
+        // 描边色：纯黑在木色按钮上太硬（作者反馈「黑色视觉效果不太行」），换成深栗褐 #3A1E12——
+        // 像陈年墨色，与木底、米色蟹、羊皮纸字同一暖调（对比过墨褐/酒红/暗青的离线稿，此色最稳）
+        static readonly Color ClawOutlineColor = new Color32(58, 30, 18, 255);
+
+        /// <summary>贴图描边：把 alpha 剪影染色沿一圈错位叠画（外圈 16 向 + 内圈 8 向），再把本色图压回中间。</summary>
+        static void DrawTexOutlined(Rect r, Texture2D tex, float radius)
+        {
+            Color prev = GUI.color;
+            GUI.color = ClawOutlineColor;
+            for (int ring = 0; ring < 2; ring++)
+            {
+                float rad = ring == 0 ? radius : radius * 0.55f;
+                int n = ring == 0 ? 16 : 8;
+                for (int i = 0; i < n; i++)
+                {
+                    float a = i * (Mathf.PI * 2f / n);
+                    GUI.DrawTexture(new Rect(r.x + Mathf.Cos(a) * rad, r.y + Mathf.Sin(a) * rad, r.width, r.height),
+                                    tex, ScaleMode.ScaleToFit, true);
+                }
+            }
+            GUI.color = prev;
+            GUI.DrawTexture(r, tex, ScaleMode.ScaleToFit, true);
+        }
+
+        /// <summary>绝对定位文字 + 描边：先在 8 个邻位画描边色，再把填色字压回原位。</summary>
+        static void GuiLabelOutlined(Rect r, string text, GUIStyle st, Color fill)
+        {
+            Color prev = GUI.contentColor;
+            GUI.contentColor = ClawOutlineColor;
+            for (int dx = -1; dx <= 1; dx++)
+                for (int dy = -1; dy <= 1; dy++)
+                    if (dx != 0 || dy != 0)
+                        L.GuiLabel(new Rect(r.x + dx, r.y + dy, r.width, r.height), text, st);
+            GUI.contentColor = fill;
+            L.GuiLabel(r, text, st);
+            GUI.contentColor = prev;
+        }
+
         // 入口按钮：上面执笔蟹、下面「史钳」。比原来大一圈，图标才认得出。
         void DrawLauncher()
         {
@@ -612,12 +666,32 @@ namespace ChronicleClaw
                 float pad = 8f;
                 float textH = Mathf.Clamp(_fs + 6f, 18f, 30f);
                 Rect iconR = new Rect(_btn.x + pad, _btn.y + pad, _btn.width - pad * 2f, _btn.height - textH - pad * 1.5f);
-                if (_crab != null) GUI.DrawTexture(iconR, _crab, ScaleMode.ScaleToFit, true);
+                if (_crab != null)
+                {
+                    if (ClawIconOutline > 0f) DrawTexOutlined(iconR, _crab, ClawIconOutline);
+                    else GUI.DrawTexture(iconR, _crab, ScaleMode.ScaleToFit, true);
+                }
                 else if (_icon != null) GUI.DrawTexture(iconR, _icon, ScaleMode.ScaleToFit, true);
 
+                // 题字按按钮内宽自适配字号：中文「史 钳」两字宽裕，但 EN «ChronicleClaw» / RU «Хроноклешня»
+                // 在 12px 下实测宽约 87–88px，超过 86px 按钮内宽 → 居中两端都被裁（作者截图「ChronicleCla」）。
+                string cap = I18n.T("史 钳");
+                if (_clawText != null)
+                {
+                    int capFs = Mathf.Clamp(_fs - 2, 11, 22);
+                    float maxW = _btn.width - 8f;      // 留 4px 给描边与圆角
+                    _clawText.fontSize = capFs;
+                    while (capFs > 8 && TextW(_clawText, cap) > maxW) { capFs--; _clawText.fontSize = capFs; }
+                }
+
                 Color prev = GUI.contentColor;
-                GUI.contentColor = new Color(0.95f, 0.91f, 0.82f);   // 深底上才看得见蟹
-                L.GuiLabel(new Rect(_btn.x, _btn.y + _btn.height - textH - 2f, _btn.width, textH), "史 钳", _clawText);
+                Rect labR = new Rect(_btn.x, _btn.y + _btn.height - textH - 2f, _btn.width, textH);
+                if (ClawTextOutline) GuiLabelOutlined(labR, cap, _clawText, new Color(0.95f, 0.91f, 0.82f));   // 深底上才看得见蟹
+                else
+                {
+                    GUI.contentColor = new Color(0.95f, 0.91f, 0.82f);   // 深底上才看得见蟹
+                    L.GuiLabel(labR, cap, _clawText);
+                }
                 GUI.contentColor = prev;
 
                 L.GuiLabel(new Rect(_btn.x - 10f, _btn.y - 19f, _btn.width + 20f, 18f),
@@ -639,9 +713,24 @@ namespace ChronicleClaw
                 // 加高按钮，让换行后的第二行也放得下
                 Rect langR = new Rect(_btn.x - 4f, _btn.y + _btn.height + 8f, _btn.width + 8f, 46f);
                 if (GUI.Button(langR, I18n.ToggleLabel, _langBtn))
-                    I18n.Toggle();
+                    SwitchLang();
             }
             catch { }
+        }
+
+        /// <summary>切语言 + 作废所有「按内容缓存」的译文。以前切完语言只有窗口外壳（即时翻译）变了，
+        /// 书页正文 _cLine、神鉴列表 _listText、人物志都还停在旧语（作者截图：中文外壳 + 俄文正文）。</summary>
+        void SwitchLang()
+        {
+            I18n.Toggle();
+            _cLine.Clear();
+            _cWidth = -1f;
+            _cFirst = null;
+            _visCount = -1;         // 下个 Layout 重建可视索引（行高也随译文长度变）
+            _visFirst = null;
+            _visBuiltAt = -999f;    // 绕过 0.4s 节流，立刻重建
+            _listKey = "";
+            _bioStamp = "";         // 下次进人物页重建人物志
         }
 
         // ---------- 面板 ----------
@@ -690,7 +779,7 @@ namespace ChronicleClaw
             // 语言切换：三语循环，显示 "Language: XX"
             if (L.Button(I18n.ToggleLabel, _setBtn,
                          GUILayout.Height(RowH(10)), GUILayout.Width(RowH(80))))
-                I18n.Toggle();
+                SwitchLang();
             GUILayout.EndHorizontal();
 
             L.Label("", _sep, GUILayout.Height(1));
@@ -833,9 +922,12 @@ namespace ChronicleClaw
                 _cardDim.padding = new RectOffset(8, 8, 4, 4);
                 _cardDim.fontStyle = FontStyle.Italic;
 
+                // 标题一律单行：wordWrap=true 的样式交给 GUI.Label 时，IMGUI 按一行行高算文本区并把底部裁掉
+                // （作者截图：自绘标题栏「…世界编年史」的「史」底下一画被切）。不折行 + 允许溢出即可完整显示。
                 _h2 = new GUIStyle(GUI.skin.label);
                 _h2.fontStyle = FontStyle.Bold;
-                _h2.wordWrap = true;
+                _h2.wordWrap = false;
+                _h2.clipping = TextClipping.Overflow;
                 if (_font != null) _h2.font = _font;
 
                 _meta = new GUIStyle(GUI.skin.label);
@@ -1260,7 +1352,24 @@ namespace ChronicleClaw
             if (stamp != _bioStamp)
             {
                 _bioStamp = stamp;
+                _bioVer = Registry.Version;
+                _bioBuildAt = Time.realtimeSinceStartup;
                 Chronicler.BuildBios();
+                if (_bio >= Chronicler.Bios.Count) _bio = -1;
+            }
+            else if (_gaze == 3 && Registry.Version != _bioVer && Time.realtimeSinceStartup - _bioBuildAt > 3f)
+            {
+                // 实时：活档案有新采样（年龄/身份/语录/卒年…）时隔几秒重建一次人物志
+                _bioVer = Registry.Version;
+                _bioBuildAt = Time.realtimeSinceStartup;
+                string keep = (_bio >= 0 && _bio < Chronicler.Bios.Count) ? Chronicler.Bios[_bio].name : null;
+                Chronicler.BuildBios();
+                if (keep != null)
+                {
+                    int ni = -1;
+                    for (int i = 0; i < Chronicler.Bios.Count; i++) if (Chronicler.Bios[i].name == keep) { ni = i; break; }
+                    _bio = ni;
+                }
                 if (_bio >= Chronicler.Bios.Count) _bio = -1;
             }
 
@@ -1276,7 +1385,7 @@ namespace ChronicleClaw
                 navW = Mathf.Max(navW, TextW(_subOff, "▸ " + I18n.T(GazeGroupNames[i] + "　0000")) + _fs * 1.1f + 30f);
 
             // 三个筛选片：按文字定宽，放不下就把目录栏撑宽（俄文长词曾压到隔壁「Пали」上）
-            string[] chipLbls = { "全部", "存续", "已亡" };
+            string[] chipLbls = _gaze == 3 ? new[] { "全部", "在世", "已亡" } : new[] { "全部", "存续", "已亡" };
             float[] chipW = new float[chipLbls.Length];
             float chipsNeed = 8f;
             for (int i = 0; i < chipLbls.Length; i++)
@@ -1325,18 +1434,15 @@ namespace ChronicleClaw
 
             GazeNav("人 物", Chronicler.Bios.Count, 3, navW);
 
-            if (_gaze != 3)
-            {
-                GUILayout.Space(8);
-                // 三个状态并排，比一个「循环切换」的按钮直观
-                GUILayout.BeginHorizontal();
-                GazeChip("全部", -1, chipW[0]);
-                GUILayout.Space(4f);
-                GazeChip("存续", 0, chipW[1]);
-                GUILayout.Space(4f);
-                GazeChip("已亡", 1, chipW[2]);
-                GUILayout.EndHorizontal();
-            }
+            GUILayout.Space(8);
+            // 三个状态并排，比一个「循环切换」的按钮直观（人物页：在世 / 已亡）
+            GUILayout.BeginHorizontal();
+            GazeChip("全部", -1, chipW[0]);
+            GUILayout.Space(4f);
+            GazeChip(chipLbls[1], 0, chipW[1]);
+            GUILayout.Space(4f);
+            GazeChip("已亡", 1, chipW[2]);
+            GUILayout.EndHorizontal();
             GUILayout.Space(4);
             L.Label("第 " + Chronicler.LineTag + " 线　" + Chronicler.Recorded + " 条", _meta);
 
@@ -1417,7 +1523,11 @@ namespace ChronicleClaw
         // 属性名左列按全部可能用到的名字实测最宽者（外文名更长；固定 4.8 字宽会把英文/俄文属性名裁掉）
         static readonly string[] KvKeyNames = {
             "都邑", "今王", "末王", "辖城", "人口", "历代王", "王室氏族", "国教", "文化", "语言", "格言",
-            "所属", "归属变迁", "类别", "众", "内容", "地望", "身份", "登记缘由", "见于史", "在位", "击杀", "结局"
+            "所属", "归属变迁", "类别", "众", "内容", "地望", "身份", "登记缘由", "见于史", "在位", "击杀", "结局",
+            "描述", "立国", "立城", "始立", "始祖物种", "主要物种", "物种", "性格", "名望", "联盟",
+            "忠诚", "储粮", "民力", "创立者", "创始之地", "创始之国", "创始氏族", "典籍", "言者",
+            "年龄", "性别", "族类", "籍贯", "城邑", "氏族", "信仰", "职业", "特质", "欢乐", "语录", "生平", "小传",
+            "名望", "心境", "寿命", "子女", "财富", "栏目", "将", "属城", "成员", "盟约", "历任将"
         };
         float KvKeyW()
         {
@@ -1489,10 +1599,25 @@ namespace ChronicleClaw
                     }
                     else
                     {
-                        int m2 = rr.Num("members", 0);
-                        if (m2 > 0) tl += "　众 " + m2.ToString("N0");
-                        string ok = rr.Get("kingdom");
-                        if (!string.IsNullOrEmpty(ok)) tl += "　属 " + ok;
+                        if (rr.sub == "alliance")
+                        {
+                            string mem = rr.Get("mem");
+                            if (!string.IsNullOrEmpty(mem)) tl += "　盟 " + mem;
+                        }
+                        else if (rr.sub == "army")
+                        {
+                            string cap = rr.Get("captain");
+                            if (!string.IsNullOrEmpty(cap)) tl += "　将 " + cap;
+                            string ok2 = rr.Get("kingdom");
+                            if (!string.IsNullOrEmpty(ok2)) tl += "　属 " + ok2;
+                        }
+                        else
+                        {
+                            int m2 = rr.Num("members", 0);
+                            if (m2 > 0) tl += "　众 " + m2.ToString("N0");
+                            string ok = rr.Get("kingdom");
+                            if (!string.IsNullOrEmpty(ok)) tl += "　属 " + ok;
+                        }
                     }
                     _listText.Add(nm + "　　" + tl);
                     _listAlive.Add(rr.state == Registry.StateAlive);
@@ -1556,6 +1681,21 @@ namespace ChronicleClaw
                 GazeKV("语言", Or(r.Get("language"), "—"));
                 string motto = r.Get("motto");
                 if (!string.IsNullOrEmpty(motto)) GazeKV("格言", motto);
+                string desc = r.Get("desc");
+                if (!string.IsNullOrEmpty(desc)) GazeKV("描述", desc);
+                string fd = r.Get("fd"), age = r.Get("age");
+                if (fd.Length > 0 || age.Length > 0)
+                    GazeKV("立国", (fd.Length > 0 ? fd : "—") + (age.Length > 0 ? "（国龄 " + age + " 年）" : ""));
+                string orig = r.Get("orig"), sp = r.Get("sp");
+                if (orig.Length > 0) GazeKV("始祖物种", orig);
+                else if (sp.Length > 0) GazeKV("物种", sp);
+                if (orig.Length > 0 && sp.Length > 0 && sp != orig) GazeKV("主要物种", sp);
+                string tr = r.Get("traits");
+                if (tr.Length > 0) GazeKV("性格", tr);
+                string ren = r.Get("ren");
+                if (ren.Length > 0) GazeKV("名望", ren);
+                string al = r.Get("alliance");
+                if (al.Length > 0) GazeKV("联盟", al);
             }
             else if (r.kind == Registry.KindCity)
             {
@@ -1564,15 +1704,77 @@ namespace ChronicleClaw
                 GazeKV("国教", Or(r.Get("religion"), "—"));
                 GazeKV("文化", Or(r.Get("culture"), "—"));
                 GazeKV("语言", Or(r.Get("language"), "—"));
+                string desc = r.Get("desc");
+                if (!string.IsNullOrEmpty(desc)) GazeKV("描述", desc);
+                string fd = r.Get("fd"), age = r.Get("age");
+                if (fd.Length > 0 || age.Length > 0)
+                    GazeKV("立城", (fd.Length > 0 ? fd : "—") + (age.Length > 0 ? "（城龄 " + age + " 年）" : ""));
+                string sp = r.Get("sp");
+                if (sp.Length > 0) GazeKV("物种", sp);
+                string tr = r.Get("traits");
+                if (tr.Length > 0) GazeKV("性格", tr);
+                string loy = r.Get("loy");
+                if (loy.Length > 0) GazeKV("忠诚", loy);
+                string food = r.Get("food");
+                if (food.Length > 0) GazeKV("储粮", food);
+                string maxpop = r.Get("maxpop");
+                if (maxpop.Length > 0) GazeKV("民力", maxpop);
+                string ren = r.Get("ren");
+                if (ren.Length > 0) GazeKV("名望", ren);
                 string owners = r.Get("owners");
                 if (!string.IsNullOrEmpty(owners)) GazeKV("归属变迁", owners);
             }
             else
             {
                 GazeKV("类别", GroupLabel(r.sub));
-                GazeKV("众", NowPeak(r, "members"));
-                string ok = r.Get("kingdom");
-                if (!string.IsNullOrEmpty(ok)) GazeKV("所属", ok);
+                if (r.sub == "army")
+                {
+                    string cap = r.Get("captain");
+                    if (!string.IsNullOrEmpty(cap)) GazeKV("将", cap);
+                    string ac = r.Get("ccity");
+                    if (!string.IsNullOrEmpty(ac)) GazeKV("属城", ac);
+                    string ak = r.Get("kingdom");
+                    if (!string.IsNullOrEmpty(ak)) GazeKV("所属", ak);
+                    string caps = r.Get("caps");
+                    if (!string.IsNullOrEmpty(caps)) GazeKV("历任将", caps);
+                }
+                else if (r.sub == "alliance")
+                {
+                    string mem = r.Get("mem");
+                    if (!string.IsNullOrEmpty(mem)) GazeKV("成员", mem);
+                    string motto0 = r.Get("motto");
+                    if (!string.IsNullOrEmpty(motto0)) GazeKV("盟约", motto0);
+                }
+                else
+                {
+                    GazeKV("众", NowPeak(r, "members"));
+                }
+                if (r.sub != "army")
+                {
+                    string ok = r.Get("kingdom");
+                    if (!string.IsNullOrEmpty(ok)) GazeKV("所属", ok);
+                }
+                string desc = r.Get("desc");
+                if (!string.IsNullOrEmpty(desc)) GazeKV("描述", desc);
+                string motto = r.Get("motto");
+                if (!string.IsNullOrEmpty(motto) && r.sub != "alliance") GazeKV("格言", motto);
+                string creator = r.Get("creator"), ccity = r.Get("ccity");
+                string ckingdom = r.Get("ckingdom"), cclan = r.Get("cclan");
+                if (creator.Length > 0) GazeKV("创立者", creator);
+                if (ccity.Length > 0) GazeKV("创始之地", ccity);
+                if (ckingdom.Length > 0) GazeKV("创始之国", ckingdom);
+                if (cclan.Length > 0) GazeKV("创始氏族", cclan);
+                string fd = r.Get("fd"), age = r.Get("age");
+                if (fd.Length > 0 || age.Length > 0)
+                    GazeKV("始立", (fd.Length > 0 ? fd : "—") + (age.Length > 0 ? "（历 " + age + " 年）" : ""));
+                string sp = r.Get("sp");
+                if (sp.Length > 0) GazeKV("物种", sp);
+                string ren = r.Get("ren");
+                if (ren.Length > 0) GazeKV("名望", ren);
+                string books = r.Get("books");
+                if (books.Length > 0) GazeKV("典籍", books + " 部");
+                string speakers = r.Get("speakers");
+                if (speakers.Length > 0 && speakers != "0") GazeKV("言者", speakers);
                 string tr = r.Get("traits");
                 if (!string.IsNullOrEmpty(tr)) GazeKV("内容", tr);
             }
@@ -1622,12 +1824,34 @@ namespace ChronicleClaw
         }
 
         void DrawBios()
-        {
-            if (Chronicler.Bios.Count == 0) L.Label("尚无可立传之人。", _meta);
+{
+            // 栏目片：全部 / 国王 / 领袖 / 勇士 / 强者 / 长寿 / 富豪 / 多子 / 名望 / 神眷（按可用宽度换行）
+            float avail = Mathf.Max(220f, Mathf.Max(300f, _rect.width - 28f) - _fs * 9.6f - 26f);
+            GUILayout.BeginHorizontal();
+            float hx = 0f;
+            for (int i = 0; i < BioCatKeys.Length; i++)
+            {
+                string key = BioCatKeys[i];
+                int cnt = Chronicler.CountBioCat(key);
+                if (key.Length > 0 && cnt == 0) continue;
+                string lbl = BioCatName(key) + " " + cnt;
+                float w = TextW(_chip, I18n.T(lbl)) + 22f;
+                if (hx > 0f && hx + w > avail) { GUILayout.EndHorizontal(); GUILayout.BeginHorizontal(); hx = 0f; }
+                if (L.Button(lbl, _bioCat == key ? _subOn : _chip, GUILayout.Height(RowH(7)), GUILayout.Width(w)))
+                { _bioCat = key; _bio = -1; _scrollBody = Vector2.zero; }
+                GUILayout.Space(4f); hx += w + 4f;
+            }
+            GUILayout.EndHorizontal();
+            GUILayout.Space(3);
 
+            int shown = 0;
             for (int i = 0; i < Chronicler.Bios.Count; i++)
             {
                 Chronicler.BioRow b = Chronicler.Bios[i];
+                if (_filter == 0 && b.dead) continue;
+                if (_filter == 1 && !b.dead) continue;
+                if (!b.HasCat(_bioCat)) continue;
+                shown++;
                 string main = (b.dead ? "† " : "· ") + b.name + "　" + b.title;
                 string sub = b.title == "王"
                     ? (b.dead ? "卒于第 " + b.death.ToString("N0") + " 年"
@@ -1635,26 +1859,52 @@ namespace ChronicleClaw
                     : (b.dead ? "卒于第 " + b.death.ToString("N0") + " 年"
                               : "见于史 " + b.tenure.ToString("N0") + " 年");
                 sub += "　缘：" + b.reason;
+                if (!string.IsNullOrEmpty(b.role) && b.role != "国王" && b.role != b.title) sub += "　" + b.role;
+                if (b.age >= 0) sub += "　" + (b.dead ? "享年约 " : "年约 ") + b.age.ToString("N0") + " 岁";
+                if (!string.IsNullOrEmpty(b.kingdom)) sub += "　" + b.kingdom;
                 if (b.kills >= 0) sub += "　击杀 " + b.kills;
                 if (L.Button(main + "\n" + sub, b.dead ? _cardDim : _card)) _bio = (_bio == i ? -1 : i);
             }
+            if (shown == 0) L.Label(_bioCat.Length > 0 ? "此栏暂无人物。" : "尚无可立传之人。", _meta);
 
             if (_bio >= 0 && _bio < Chronicler.Bios.Count)
             {
                 Chronicler.BioRow b = Chronicler.Bios[_bio];
                 GazeSection(b.name + " 传");
-                GazeKV("身份", b.title == "王" ? "君主" : b.title);
+                if (!string.IsNullOrEmpty(b.summary)) GazeKV("小传", b.summary);
+                if (!string.IsNullOrEmpty(b.quote)) GazeKV("语录", b.quote);
+                GazeKV("身份", !string.IsNullOrEmpty(b.role) ? b.role : (b.title == "王" ? "君主" : b.title));
+                GazeKV("栏目", b.CatText());
                 GazeKV("登记缘由", b.reason);
+                if (!string.IsNullOrEmpty(b.species)) GazeKV("族类", b.species);
+                if (!string.IsNullOrEmpty(b.sex)) GazeKV("性别", b.sex);
+                if (b.age >= 0) GazeKV("年龄", (b.dead ? "享年约 " : "年约 ") + b.age.ToString("N0") + " 岁");
+                if (b.life > 0) GazeKV("寿命", "约 " + b.life.ToString("N0") + " 岁");
                 if (!string.IsNullOrEmpty(b.kingdom)) GazeKV("所属", b.kingdom);
+                if (!string.IsNullOrEmpty(b.city)) GazeKV("城邑", b.city);
+                if (!string.IsNullOrEmpty(b.clan)) GazeKV("氏族", b.clan);
+                if (!string.IsNullOrEmpty(b.religion)) GazeKV("信仰", b.religion);
+                if (!string.IsNullOrEmpty(b.culture)) GazeKV("文化", b.culture);
+                if (!string.IsNullOrEmpty(b.language)) GazeKV("语言", b.language);
+                if (!string.IsNullOrEmpty(b.traits)) GazeKV("特质", b.traits);
                 GazeKV("见于史", b.first >= 0
                     ? "第 " + b.first.ToString("N0") + "–" +
                       (b.last >= 0 ? b.last : b.first).ToString("N0") + " 年，历 " +
                       b.tenure.ToString("N0") + " 年"
                     : "年份不详");
                 if (b.title == "王")
-                    GazeKV("在位", b.lastKing ? "亡国之主" : "约 " + b.tenure.ToString("N0") + " 年");
+                    GazeKV("在位", b.lastKing ? "亡国之主" : "约 " + b.tenure.ToString("N0") + " 年" +
+                           (b.life > 0 ? "（占寿约 " + Math.Min(999, b.tenure * 100 / b.life) + "%）" : ""));
                 if (b.kills >= 0) GazeKV("击杀", b.kills.ToString("N0"));
-                GazeKV("结局", b.dead ? "卒于第 " + b.death.ToString("N0") + " 年" : "今尚在世");
+                if (b.renown > 0) GazeKV("名望", b.renown.ToString("N0"));
+                if (b.children >= 0) GazeKV("子女", b.children.ToString("N0"));
+                if (b.money >= 0) GazeKV("财富", b.money.ToString("N0"));
+                if (b.happiness >= 0) GazeKV("心境", b.happiness >= 70 ? "欢乐（" + b.happiness + "）"
+                                           : b.happiness >= 40 ? "平淡（" + b.happiness + "）"
+                                           : "愁苦（" + b.happiness + "）");
+                GazeKV("结局", b.dead
+                    ? "卒于第 " + b.death.ToString("N0") + " 年" + (string.IsNullOrEmpty(b.cause) ? "" : "（" + b.cause + "）")
+                    : "今尚在世");
             }
 
             if (Chronicler.Artifacts.Count > 0)
@@ -1696,7 +1946,18 @@ namespace ChronicleClaw
             if (sub == "religion") return "宗教";
             if (sub == "culture") return "文化";
             if (sub == "language") return "语言";
+            if (sub == "army") return "军队";
+            if (sub == "alliance") return "联盟";
             return "群体";
+        }
+
+        // 人物志的栏目（参照原版「有趣的生物」指标 + 史书体例裁成几类）
+        static readonly string[] BioCatKeys = { "", "king", "leader", "warrior", "strong", "longevity", "wealthy", "fertile", "renowned", "miracle" };
+        static readonly string[] BioCatLabels = { "全 部", "国 王", "领 袖", "勇 士", "强 者", "长 寿", "富 豪", "多 子", "名 望", "神 眷" };
+        static string BioCatName(string key)
+        {
+            for (int i = 0; i < BioCatKeys.Length; i++) if (BioCatKeys[i] == key) return BioCatLabels[i].Replace(" ", "");
+            return "人物";
         }
 
         // 设置：左分类 + 右内容（设计定稿 §11）

@@ -18,8 +18,8 @@
 
 **史钳（ChronicleClaw）** 挂在 [NeoModLoader](https://github.com/WorldBoxOpenMods/ModLoader) 上，把《WorldBox》里一个世界的变迁写成一部可翻阅的三语编年史：
 
-- 王国兴亡、王位更替、战争外交
-- 城市建毁、世界法则开关、神力施放
+- 王国兴亡、王位更替、战争、联盟与阴谋
+- 城市建毁、军队编成与易将、典籍著述、世界法则开关、神力施放
 - 灾变、神之编辑与群体教义变化
 
 记录按年月分卷成书，支持全文搜索；点一条记录，镜头就跳到事发地。另附神鉴与导出。进入世界后按 **F9** 打开。
@@ -37,8 +37,11 @@
 ### 特性
 
 - **分卷编年史**：按纪元与百年成卷，长纪元自动拆卷；首次安装会补录此前历史，缺卷另附说明。
+- **记录范围**：王国兴亡、王位更替、战争、联盟与阴谋、城市建毁、军队编成与易将、典籍成书与亡佚、世界法则、神力施放、灾变、物种现身与绝迹，以及你用编辑器做的手改（特质、装备、心志、信仰与氏族、血脉）。神之编辑与镜头跟随必录，不会被当作噪声略过。
 - **结构化事件**：每条记录带实体 ID、坐标和模板，可全文搜索，点开即可把镜头移到事发地。
-- **神鉴**：王国、城市、群体、人物四类档案，另有人物志。
+- **神鉴**：王国、城市、群体（氏族、宗教、文化、语言、军队、联盟）、人物四类档案，附上游戏原生的描述句、格言与属性（人口、创立者、国教、典籍、忠诚、储粮、民力等）；已亡者保留在「已亡」筛选里。
+- **人物志分栏目**：国王（在位时长达到本族寿命的四成）、领袖、勇士、神眷，以及强者、寿者、富豪、多子、名士，各有小传、语录与生平事迹，随游戏进程实时更新。
+- **噪声可调**：物种死亡按年合并，易将潮按年数合并，风味密度分关、低、中、高三档。
 - **可配置**：五组设置，分全局与本世界两级；底栏「恢复初始设置」点两次确认后生效，已写下的史书不受影响。
 - **归档 / 抹除 / 导出**：抹除需三次确认；可导出 `md` / `txt` / `jsonl`。
 - **不丢历史**：`events.jsonl` 只追加、不改写；异步刷盘并带 WAL，崩溃后可恢复。
@@ -104,8 +107,8 @@ docs/              设计文档与交接说明
 
 **ChronicleClaw** is a mod for [WorldBox](https://store.steampowered.com/app/1206560/WorldBox/) built on [NeoModLoader](https://github.com/WorldBoxOpenMods/ModLoader). It writes a world's history into a browsable trilingual chronicle, covering:
 
-- Kingdoms rising and falling, royal successions, wars and diplomacy
-- Cities founded and destroyed, world laws toggled, god powers unleashed
+- Kingdoms rising and falling, royal successions, wars, alliances and plots
+- Cities founded and destroyed, armies and changes of captain, books written and lost, world laws toggled, god powers unleashed
 - Disasters, divine edits, and changes to group traits and religions
 
 Entries are written volume by volume and are fully searchable; clicking an entry moves the camera to where it happened. A gazetteer and export tools are included. Press **F9** in game to open the book.
@@ -123,8 +126,11 @@ Entries are written volume by volume and are fully searchable; clicking an entry
 ### Features
 
 - **Volumes by era**: chronicle volumes grouped by era and century, long eras split automatically; first install backfills earlier history and annotates gaps.
+- **What gets recorded**: kingdoms rising and falling, successions, wars, alliances and plots, cities founded and destroyed, armies and changes of captain, books written and lost, world laws, god powers, disasters, species appearing and dying out, and whatever you change in the editors (traits, equipment, decisions, faith and clan, bloodlines). Divine edits and camera follows are always kept, never sampled as noise.
 - **Structured events**: entity IDs, coordinates and templates, full-text search, click-to-locate on the map.
-- **Gazetteer**: profiles for kingdoms, cities, groups and people, plus biographies.
+- **Gazetteer**: profiles for kingdoms, cities, groups (clans, religions, cultures, languages, armies, alliances) and people, carrying the game's own descriptive sentences, mottos and stats (population, founder, state religion, books, loyalty, food, manpower and more). The fallen stay under the "deceased" filter.
+- **Biographies by category**: kings (reigned for at least 40% of their species' lifespan), leaders, warriors, the divinely favoured, plus strong, long-lived, wealthy, prolific and renowned figures, each with a short biography, a quote and their deeds, updated as the game runs.
+- **Tunable noise**: species deaths merged per year, changes of captain merged over a span of years, flavour density in four levels.
 - **Configurable**: five groups of settings, with global and per-world overrides; "Restore defaults" at the bottom resets both after a second confirming click (the chronicle itself is untouched).
 - **Archive / erase / export**: three-step erase confirmation; export to `md` / `txt` / `jsonl`.
 - **Crash-safe history**: append-only `events.jsonl`, async flushing with WAL and crash recovery.
@@ -188,8 +194,8 @@ No code or assets were copied from other mods. The repository contains no game b
 
 **Хроноклешня** (ChronicleClaw) — мод для [WorldBox](https://store.steampowered.com/app/1206560/WorldBox/), работающий на [NeoModLoader](https://github.com/WorldBoxOpenMods/ModLoader). Он записывает историю мира в трёхъязычную хронику, которую можно листать:
 
-- возвышение и падение королевств, смена правителей, войны и дипломатия;
-- основание и разрушение городов, включение и отключение законов мира, применение божественных сил;
+- возвышение и падение королевств, смена правителей, войны, союзы и заговоры;
+- основание и разрушение городов, армии и смена полководцев, книги, законы мира, божественные силы;
 - катастрофы, божественные правки и изменения черт и религий групп.
 
 Записи складываются в тома по годам; работает полнотекстовый поиск, а щелчок по записи переносит камеру к месту события. Прилагаются справочник и экспорт. Нажмите **F9** в игре, чтобы открыть книгу.
@@ -207,8 +213,11 @@ No code or assets were copied from other mods. The repository contains no game b
 ### Возможности
 
 - **Тома по эпохам**: тома хроники группируются по эпохам и векам, длинные эпохи делятся автоматически; при первой установке восстанавливается и более ранняя история, пропуски помечаются примечаниями.
+- **Что записывается**: возвышение и падение королевств, смена правителей, войны, союзы и заговоры, основание и разрушение городов, армии и смена полководцев, создание и утрата книг, законы мира, божественные силы, катастрофы, появление и вымирание видов, а также всё, что вы меняете в редакторах (черты, снаряжение, решения, вера и род, кровные линии). Божественные правки и слежение камерой записываются всегда и не отсеиваются как шум.
 - **Структурированные события**: у записей есть ID сущностей, координаты и шаблоны, работает полнотекстовый поиск, щелчок по записи показывает её место на карте.
-- **Справочник**: архивы королевств, городов, групп и персонажей, а также сборник биографий.
+- **Справочник**: архивы королевств, городов, групп (роды, религии, культуры, языки, армии, союзы) и персонажей с собственными описаниями, девизами и характеристиками игры (население, основатель, государственная религия, книги, верность, запасы, людские силы). Павшие остаются под фильтром «умершие».
+- **Биографии по разделам**: короли (правление не меньше 40% продолжительности жизни своего вида), лидеры, воины, отмеченные богами, а также силачи, долгожители, богачи, многодетные и знаменитости: у каждого краткая биография, цитата и дела, обновляемые по ходу игры.
+- **Настраиваемый шум**: смерти видов суммируются за год, смены полководцев объединяются за несколько лет, плотность деталей имеет четыре уровня.
 - **Настраиваемость**: пять групп параметров, глобальный уровень и уровень отдельного мира; внизу есть «Сбросить настройки» — второй клик подтверждает сброс к значениям по умолчанию (сама хроника не затрагивается).
 - **Архив / стирание / экспорт**: стирание с трёхшаговым подтверждением, экспорт в `md` / `txt` / `jsonl`.
 - **История не теряется**: `events.jsonl` только дополняется, асинхронная запись с WAL и восстановлением после сбоя.

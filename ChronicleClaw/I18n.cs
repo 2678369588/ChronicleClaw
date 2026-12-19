@@ -356,6 +356,7 @@ namespace ChronicleClaw
             A("补录上限", "Backfill cap", "Лимит восстановления"); A("强同步 fsync", "Force fsync", "Принудительная синхронизация");
             A("WAL 滚切（MB）", "WAL rollover (MB)", "Ротация WAL (МБ)"); A("崩溃提示", "Crash notice", "Уведомление о сбое");
             A("调试日志", "Debug log", "Журнал отладки");
+            A("易将合并年数", "Captain-change merge window (years)", "Окно объединения смен капитана (лет)");
 
             // === 事件正文：王国 / 城市 / 王位 / 战争 ===
             A("立国。", "founded the kingdom.", "основал королевство."); A("立国", "founded", "основал");

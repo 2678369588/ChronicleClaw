@@ -82,6 +82,24 @@ namespace ChronicleClaw
             public int reign = -1;                  // 王的在位年数（下任即位年 − 本人即位年）
             public bool lastKing;                   // 亡国之君：一律立传
             public bool miracle;                    // 有过神迹（垂青/降身/赐名/圣痕）→ 无条件立传
+            // 2026-12-19：人物志扩写（来自活档案采样 + 死亡钩子）
+            public string role = "";                // 身份细目：国王 / 城主 / 战士 / 平民…
+            public string species = "", sex = "";
+            public string city = "", clan = "", religion = "", culture = "", language = "";
+            public string traits = "", quote = "", cause = "";
+            public int age = -1, renown = -1, happiness = -1, birthApprox = -1;
+            public int life = -1, children = -1, money = -1;   // 「有趣的生物」指标 + 本族寿命
+            public readonly List<string> cats = new List<string>();   // 所属栏目（可多属）
+            public string summary = "";             // 小传（由数据拼成的一段话）
+            public bool HasCat(string k) { return string.IsNullOrEmpty(k) || cats.Contains(k); }
+            public string CatText()
+            {
+                if (cats.Count == 0) return "";
+                string s = "";
+                for (int i = 0; i < cats.Count; i++)
+                    s += (s.Length > 0 ? "、" : "") + CatName(cats[i]);
+                return s;
+            }
             public bool dead { get { return death >= 0; } }
             public int tenure
             {
@@ -93,6 +111,30 @@ namespace ChronicleClaw
             }
         }
         internal static readonly List<BioRow> Bios = new List<BioRow>();
+
+        internal static string CatName(string key)
+        {
+            switch (key)
+            {
+                case "king": return "国王";
+                case "leader": return "领袖";
+                case "warrior": return "勇士";
+                case "strong": return "强者";
+                case "longevity": return "长寿";
+                case "wealthy": return "富豪";
+                case "fertile": return "多子";
+                case "renowned": return "名望";
+                case "miracle": return "神眷";
+                default: return "人物";
+            }
+        }
+
+        internal static int CountBioCat(string key)
+        {
+            int n = 0;
+            for (int i = 0; i < Bios.Count; i++) if (Bios[i].HasCat(key)) n++;
+            return n;
+        }
 
         /// <summary>受造者简表：被神点过的无名者/野怪，不占列传，只在人物页底折起来一行一条。</summary>
         internal class ArtifactRow
@@ -173,12 +215,12 @@ namespace ChronicleClaw
         internal static readonly string[] CatKeys =
         {
             "kingdom", "crown", "city", "war", "law", "power",
-            "unit", "edit", "group", "disaster", "drop", "era_stats"
+            "unit", "edit", "group", "disaster", "drop", "era_stats", "plot", "book"
         };
         internal static readonly string[] CatLabels =
         {
             "王国兴亡", "王位更替", "城市建毁", "战争外交", "法则更替", "神力施放",
-            "物种与最爱", "神之编辑", "群体教义", "灾变", "掉落物", "纪元与年总结"
+            "物种与最爱", "神之编辑", "群体教义", "灾变", "掉落物", "纪元与年总结", "阴谋计划", "典籍著述"
         };
 
         internal static readonly SettingDef[] Defs =
@@ -192,6 +234,7 @@ namespace ChronicleClaw
             new SettingDef("flavor_milestones","收录：人口里程碑",0,CfgKind.Bool,"true"),
             new SettingDef("rename_mode","改名入史粒度",0,CfgKind.Enum,"全部","全部","仅国号","关"),
             new SettingDef("rename_delay","改名延迟一年确认",0,CfgKind.Bool,"true"),
+            new SettingDef("army_wave","易将合并年数",0,CfgKind.Int,"5"),
             new SettingDef("unit_scan_interval","单位扫描间隔（秒）",0,CfgKind.Int,"5"),
             new SettingDef("unit_cap","单位收录上限",0,CfgKind.Int,"300"),
 
@@ -224,9 +267,10 @@ namespace ChronicleClaw
             new SettingDef("power_death_threshold","神力死亡阈值",4,CfgKind.Int,"15"),
             new SettingDef("war_min_size","战争规模下限",4,CfgKind.Int,"20"),
             new SettingDef("flavor_ratio_cap","风味占比上限（%）",4,CfgKind.Int,"30"),
-            new SettingDef("notable_tenure","名人：在位年数",4,CfgKind.Int,"20"),
+            new SettingDef("notable_tenure","名人：在位占寿命比例（%）",4,CfgKind.Int,"40"),
             new SettingDef("notable_kills","名人：击杀数",4,CfgKind.Int,"50"),
             new SettingDef("notable_level","名人：等级",4,CfgKind.Int,"10"),
+            new SettingDef("worldlog_live","收录：原版世界提示",0,CfgKind.Bool,"true"),
             new SettingDef("log_check_interval","日志校验间隔（秒）",4,CfgKind.Int,"300"),
             new SettingDef("async_write","异步写盘",4,CfgKind.Bool,"true"),
             new SettingDef("same_frame_merge","同帧合并",4,CfgKind.Bool,"true"),
@@ -608,6 +652,8 @@ namespace ChronicleClaw
                 case "disaster": return "disaster";
                 case "drop": return "drop";
                 case "era": case "stats": return "era_stats";
+                case "plot": return "plot";
+                case "book": return "book";
                 default: return "";   // system / gap_note 等骨架说明不受开关影响
             }
         }
@@ -677,6 +723,7 @@ namespace ChronicleClaw
                 OpenFiles();
                 WriteMeta(null, null);
                 Registry.Load(LineDir);          // 活档案，只认本线（跨线会串身份）
+                LoadSpeciesSeen();               // 已现身过的物种（每条线只记一次「现身」）
                 // 首次装 mod（这个世界一条记录都没有）时，把游戏自带历史库的残存记录补进书；
                 // 已有记录的世界绝不补，避免和此前逐条记下的事件重复。
                 Backfill();
@@ -692,6 +739,10 @@ namespace ChronicleClaw
                     _crashNote = "上次异常中断，已恢复至第 " + GameBridge.Year.ToString("N0") + " 年";
 
                 Baseline();
+                // 载入存档时「年份可读」早于「王国/城市/群体/单位列表装配完毕」：
+                // 此刻 Baseline 拍到的是半张表，1.5 秒后首轮差分就会把整个世界当成刚诞生（又一轮「立国 / 现于世间」）。
+                // 所以给一段静默期：期内不差分，期满清空全部「上一帧」状态重做基线。
+                _settleUntil = UnityEngine.Time.realtimeSinceStartup + 3.5f;
 
                 // 每局第一次进入世界时，把游戏内容清单倒出来一份（只读）
                 if (!GameDumper.Done) GameDumper.DumpAll();
@@ -861,6 +912,7 @@ namespace ChronicleClaw
             OpenFiles();
             // 另起一线后，书页要把**所有线**重新并进来。
             Registry.Reset(LineDir);         // 新线从零建档，不继承旧线的末王与国教
+            LoadSpeciesSeen();               // 新线的「已现身」表从零开始
             // 否则 Branch 时清空的 Entries 只剩新线内容，作者会以为「刚做的事没进历史」
             // （实际都写在 events.jsonl 里，只是界面看不到）。
             LoadHistory();
@@ -1498,6 +1550,7 @@ namespace ChronicleClaw
             else if (id == "king_dead") { r.cat = "crown"; r.body = a + " 王 " + b + " 崩。"; }
             else if (id == "king_killed") { r.cat = "crown"; r.body = a + " 王 " + b + " 遇弑。"; r.tpl = "king_killed"; }
             else if (id == "king_fled_city" || id == "king_fled_capital") { r.cat = "crown"; r.body = a + " 王 " + b + " 弃都。"; }
+            else if (id == "king_left") { r.cat = "crown"; r.body = a + " 王 " + b + " 去位。"; }
             else if (id == "diplomacy_war_started") { r.cat = "war"; r.body = a + " 向 " + b + " 宣战。"; r.tpl = "war_start"; }
             else if (id == "total_war_started") { r.cat = "war"; r.body = a + " 向世间宣战。"; }
             else if (id == "diplomacy_war_ended") { r.cat = "war"; r.body = a + " 罢兵言和。"; }
@@ -1563,10 +1616,40 @@ namespace ChronicleClaw
                     return 0;
                 });
 
-                int skip = Math.Max(0, all.Count - 3000);
-                for (int i = skip; i < all.Count; i++) Entries.Add(all[i]);
-                Recorded = all.Count;
-                Debug.Log("[ChronicleClaw] LoadHistory · " + all.Count + " 条 · 来自 " + dirs.Length + " 条线");
+                // 去重：多条世界线里会留下「同一个世界重启/读档时又记了一遍」的完全相同的条目
+                // （典型：宗教「Ifity」现于世间 在第 129 年晚夏月连记 6 次）。文件不改，只在并进书页时合并。
+                List<Entry> uniq = new List<Entry>(all.Count);
+                HashSet<string> seen = new HashSet<string>();
+                int dup = 0;
+                for (int i = 0; i < all.Count; i++)
+                {
+                    Entry e = all[i];
+                    string k = e.year + "\u0001" + e.month + "\u0001" + e.id + "\u0001" + e.text;
+                    if (!seen.Add(k)) { dup++; continue; }
+                    uniq.Add(e);
+                }
+
+                // 语义去重：同一实体「立国 / 建城 / 现于世间」在世界史上只会发生一次。
+                // 旧版读档时把载入世界里既有的国/城/群体误当成「新出现」又记了一遍（同 eid 的第二、三…条 *_new），
+                // 这些假条目只在显示时隐去（events.jsonl 原始文件不动）。
+                HashSet<string> appeared = new HashSet<string>();
+                List<Entry> uniq2 = new List<Entry>(uniq.Count);
+                int dup2 = 0;
+                for (int i = 0; i < uniq.Count; i++)
+                {
+                    Entry e = uniq[i];
+                    bool isNew = e.id == "kingdom_new" || e.id == "city_new" ||
+                                 e.id == "clan_new" || e.id == "religion_new" ||
+                                 e.id == "culture_new" || e.id == "language_new";
+                    if (isNew && !string.IsNullOrEmpty(e.eid) && !appeared.Add(e.id + "|" + e.eid)) { dup2++; continue; }
+                    uniq2.Add(e);
+                }
+                uniq = uniq2;
+
+                int skip = Math.Max(0, uniq.Count - 3000);
+                for (int i = skip; i < uniq.Count; i++) Entries.Add(uniq[i]);
+                Recorded = uniq.Count;
+                Debug.Log("[ChronicleClaw] LoadHistory · " + uniq.Count + " 条 · 来自 " + dirs.Length + " 条线 · 合并重复 " + dup + " 条 + 重影 " + dup2 + " 条");
             }
             catch (Exception e) { Debug.LogWarning("[ChronicleClaw] LoadHistory: " + e.Message); }
         }
@@ -1854,7 +1937,7 @@ namespace ChronicleClaw
             catch { }
             _chap = null;
             _chapKey = "";
-            _flavorInChapter = 0; _totalInChapter = 0; _flavorByCat.Clear();
+            ResetFlavorCounters();
         }
 
         static void WriteMd(int year, string text)
@@ -1904,6 +1987,26 @@ namespace ChronicleClaw
             return 0;
         }
 
+        static float _settleUntil = -1f;
+
+        /// <summary>同一世界线里换了一个存档（同名、年份连续）时：把各类「上一帧」状态全部清掉，以当前世界重做基线。
+        /// 不这样做的话，新载入世界里的王国/城市/宗教/文化/氏族/联盟/计划/物种/神迹都会被当成「刚刚出现」再记一遍。</summary>
+        static void RebaselineAfterReload()
+        {
+            _king.Clear();
+            _city.Clear();
+            _wars.Clear();
+            _allianceSig.Clear(); _kingAlliance.Clear(); _allianceNames.Clear(); _allianceInit = false;
+            _plots.Clear(); _plotsInit = false;
+            _species.Clear(); _speciesDeathPending.Clear();
+            _favorites.Clear(); _possessed.Clear(); _followed.Clear(); _favPrimed = false; ClearSpecialActors();
+            _edits.Clear(); _subBirth.Clear(); _subLast.Clear(); _subBornAt.Clear();
+            _groupSig.Clear(); _groupTraitSig.Clear(); _groupNewSince.Clear(); _groupFirstSeen.Clear();
+            _pendingRenames.Clear();
+            _knownUids.Clear(); _actorProbed.Clear(); _quoteAt.Clear();   // 新载入的世界的同 id 未必是同一人
+            Baseline();
+        }
+
         /// <summary>以当前状态为基线：既有世界不补写历史，避免一装 mod 就伪造过去。</summary>
         static void Baseline()
         {
@@ -1912,10 +2015,14 @@ namespace ChronicleClaw
             _lastEra = GameBridge.EraId();
             _eraVolumeId = _lastEra;
             _eraVolumeStart = GameBridge.Year;
+            ResetWorldLogState();                         // 新基线：图书/军队/世界提示重新静默对表
             Snapshot(_king, "kingdoms");
             Snapshot(_city, "cities");
             DiffLaws(true);
             DiffUnits();                                   // 空表即基线
+            SeedNotableActors();                           // 当世国王/城主先入神鉴人物册
+            _allianceSig.Clear(); _kingAlliance.Clear(); _allianceInit = false;   // 联盟/计划也重做基线
+            _plots.Clear(); _plotsInit = false;
             for (int i = 0; i < DisasterKeys.Length; i++)
                 _deathBase[DisasterKeys[i][0]] = GameBridge.StatAuto(DisasterKeys[i][0]);
             _base.Clear();
@@ -1949,11 +2056,27 @@ namespace ChronicleClaw
             _favorites.Clear();
             _possessed.Clear();
             _followed.Clear();
+            _favPrimed = false;
             ClearSpecialActors();
             _species.Clear();
+            _speciesSeen.Clear();
+            _speciesDeathPending.Clear();
+            _speciesSeenLoaded = false;
+            _quoteAt.Clear();
+            _actorProbed.Clear();
+            _seedTryAt = -999f;
             _editorSeen.Clear();
             _editorScanAt = -999f;
             _wars.Clear();
+            _allianceSig.Clear();
+            _kingAlliance.Clear();
+            _allianceNames.Clear();
+            _allianceInit = false;
+            _plots.Clear();
+            _plotsInit = false;
+            _plotAssetLoaded = false;
+            _plotAssetName.Clear();
+            _plotAssetNeed.Clear();
             _edits.Clear();
             _subBirth.Clear();
             _subLast.Clear();
@@ -1976,6 +2099,7 @@ namespace ChronicleClaw
             Registry.Reset("");
             _yearDetails.Clear();
             _pendingRenames.Clear();
+            ResetWorldLogState();
             Entries.Clear();
             Recent.Clear();
             KingdomRows.Clear();
@@ -2066,6 +2190,56 @@ namespace ChronicleClaw
         static Dictionary<string, string> _speciesName = new Dictionary<string, string>();
         static string _unitError = "";
 
+        // 2026-12-19 降噪：
+        // ① 玩家反复投放螃蟹这类物种时，「现身」只在每条世界线记第一次（不再每次绝迹后重现都写一句）；
+        // ② 物种死亡不再每一轮差分掉几只就写一句，攒到年底合写一句「X 死 N 只。」（绝迹时才当场落条）。
+        static readonly HashSet<string> _speciesSeen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        static readonly Dictionary<string, int> _speciesDeathPending = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        static bool _speciesSeenLoaded;
+        static string SpeciesSeenPath { get { return Path.Combine(LineDir, "species_seen.txt"); } }
+
+        static void LoadSpeciesSeen()
+        {
+            _speciesSeen.Clear();
+            _speciesDeathPending.Clear();
+            _speciesSeenLoaded = true;
+            try
+            {
+                if (!string.IsNullOrEmpty(LineDir) && File.Exists(SpeciesSeenPath))
+                    foreach (string ln in File.ReadAllLines(SpeciesSeenPath, Encoding.UTF8))
+                    {
+                        string s = ln.Trim();
+                        if (s.Length > 0) _speciesSeen.Add(s);
+                    }
+            }
+            catch { }
+        }
+
+        static void SaveSpeciesSeen()
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(LineDir)) return;
+                List<string> ids = new List<string>(_speciesSeen);
+                File.WriteAllLines(SpeciesSeenPath, ids.ToArray(), Encoding.UTF8);
+            }
+            catch { }
+        }
+
+        /// <summary>年底把这一年攒下的物种死亡合写一句（每年每物种至多一条）。</summary>
+        static void FlushSpeciesDeaths()
+        {
+            if (_speciesDeathPending.Count == 0) return;
+            foreach (KeyValuePair<string, int> kv in _speciesDeathPending)
+            {
+                if (kv.Value <= 0) continue;
+                string n;
+                if (!_speciesName.TryGetValue(kv.Key, out n)) n = kv.Key;
+                Emit("unit", "species_death", DeathText(kv.Key, n, kv.Value), true);
+            }
+            _speciesDeathPending.Clear();
+        }
+
         static string SpeciesName(object asset, string id)
         {
             if (asset == null) return id;
@@ -2108,29 +2282,45 @@ namespace ChronicleClaw
                 if (!_speciesName.ContainsKey(id)) _speciesName[id] = SpeciesName(asset, id);
             }
 
-            if (_species.Count == 0) { _species = now; return; }
+            if (_species.Count == 0)
+            {
+                if (!_speciesSeenLoaded) LoadSpeciesSeen();
+                // 基线：开局就在场上的投放物种算「已见」，免得它绝迹后重生再补一句「现身」
+                bool added = false;
+                foreach (string k in now.Keys)
+                    if (_notable.Contains(k) && !_speciesSeen.Contains(k)) { _speciesSeen.Add(k); added = true; }
+                if (added) SaveSpeciesSeen();
+                _species = now;
+                return;
+            }
+            if (!_speciesSeenLoaded) LoadSpeciesSeen();
 
             foreach (KeyValuePair<string, int> kv in now)
             {
                 if (_species.ContainsKey(kv.Key)) continue;
                 if (!_notable.Contains(kv.Key)) continue;     // 只有玩家投放过的物种才记「现身」
+                // 每条世界线只记一次「现身」（反复投放螃蟹不再每次都写）
+                if (_speciesSeen.Contains(kv.Key)) continue;
                 string n;
                 if (!_speciesName.TryGetValue(kv.Key, out n)) n = kv.Key;
+                _speciesSeen.Add(kv.Key);
+                SaveSpeciesSeen();
                 Emit("unit", "species_first", n + " 现身于此世。", true);
             }
             foreach (KeyValuePair<string, int> kv in _species)
             {
                 if (now.ContainsKey(kv.Key))
                 {
-                    // 还在，但数量减少（投放过的物种才记）
+                    // 还在，但数量减少（投放过的物种才记）——先攒着，年底合写一句，避免螃蟹这类
+                    // 朝生暮死的物种每 1.5 秒刷一行「螃蟹 死 N 只。」
                     int after;
                     if (!_notable.Contains(kv.Key)) continue;
                     if (!now.TryGetValue(kv.Key, out after) || after >= kv.Value) continue;
                     // 蟹斯拉由 DeathHook 按个体死亡事件记录，避免计数轮询与事件各记一条。
                     if (DeathHook.IsActive && _specialDeathSpecies.Contains(kv.Key)) continue;
-                    string n2;
-                    if (!_speciesName.TryGetValue(kv.Key, out n2)) n2 = kv.Key;
-                    Emit("unit", "species_death", DeathText(kv.Key, n2, kv.Value - after), true);
+                    int pend;
+                    _speciesDeathPending.TryGetValue(kv.Key, out pend);
+                    _speciesDeathPending[kv.Key] = pend + (kv.Value - after);
                 }
                 else
                 {
@@ -2138,10 +2328,20 @@ namespace ChronicleClaw
                     if (!_speciesName.TryGetValue(kv.Key, out n3)) n3 = kv.Key;
                     bool notable = _notable.Contains(kv.Key);
                     // 野怪会自动重生，「绝迹」是常态噪音，不入史（作者反馈）；
-                    // 只有玩家投放过的物种才记死亡
+                    // 只有玩家投放过的物种才记死亡。
                     // 蟹斯拉由 DeathHook 按个体死亡事件记录，避免计数轮询与事件各记一条。
                     if (notable && !(DeathHook.IsActive && _specialDeathSpecies.Contains(kv.Key)))
-                        Emit("unit", "species_death", DeathText(kv.Key, n3, kv.Value), true);
+                    {
+                        int pend;
+                        _speciesDeathPending.TryGetValue(kv.Key, out pend);
+                        _speciesDeathPending.Remove(kv.Key);
+                        Emit("unit", "species_death", DeathText(kv.Key, n3, pend + kv.Value), true);
+                    }
+                    else if (notable)
+                    {
+                        // 蟹斯拉由钩子逐只记，之前攒的轮询计数丢掉，免得重复
+                        _speciesDeathPending.Remove(kv.Key);
+                    }
                 }
             }
 
@@ -2178,12 +2378,15 @@ namespace ChronicleClaw
             catch { }
         }
 
-        /// <summary>Harmony 死亡补丁入口：蟹斯拉可能在两次轮询之间生成并死亡，只能靠事件捕获。</summary>
-        internal static void NotifyActorDeathFromHook(object u)
+        /// <summary>Harmony 死亡补丁入口：蟹斯拉可能在两次轮询之间生成并死亡，只能靠事件捕获。
+        /// 同时给已上史的人物记下真实卒年/死因/享年（人物志实时更新）。</summary>
+        internal static void NotifyActorDeathFromHook(object u, object[] args)
         {
             try
             {
                 if (u == null) return;
+
+                RecordKnownActorDeath(u, args);
 
                 object asset = GameBridge.Get(u, "asset");
                 string sid = asset == null ? "" : GameBridge.AssetId(asset);
@@ -2211,6 +2414,69 @@ namespace ChronicleClaw
             {
                 Debug.LogWarning("[ChronicleClaw] 死亡钩子记录异常: " + e.Message);
             }
+        }
+
+        internal static void NotifyActorDeathFromHook(object u) { NotifyActorDeathFromHook(u, null); }
+
+        static readonly Dictionary<string, string> CauseCnMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            {"age","寿终"},{"old_age","寿终"},{"hunger","饥馑"},{"starvation","饥馑"},{"eaten","被噬"},
+            {"fire","火焚"},{"acid","酸蚀"},{"gravity","重压"},{"plague","瘟疫"},{"infection","疫病"},
+            {"tumor","肿瘤"},{"divine","神罚"},{"weapon","兵刃"},{"sword","兵刃"},{"arrow","兵刃"},
+            {"explosion","爆炸"},{"drowning","溺水"},{"water","水厄"},{"other","其他"}
+        };
+
+        static string DeathCauseCn(object[] args)
+        {
+            if (args == null) return "";
+            for (int i = 0; i < args.Length; i++)
+            {
+                object a = args[i];
+                if (a == null || a is bool || a is string) continue;
+                Type t = a.GetType();
+                if (!t.IsEnum) continue;
+                if (t.Name.IndexOf("Attack", StringComparison.OrdinalIgnoreCase) < 0 &&
+                    t.Name.IndexOf("Damage", StringComparison.OrdinalIgnoreCase) < 0 &&
+                    t.Name.IndexOf("Death", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                string raw = a.ToString();
+                string cn;
+                if (CauseCnMap.TryGetValue(raw, out cn)) return cn;
+                return raw;
+            }
+            return "";
+        }
+
+        /// <summary>已上史的人物死了：把卒年/享年/死因写进活档案（人物志「结局」那几行就是从这里读的）。</summary>
+        static void RecordKnownActorDeath(object u, object[] args)
+        {
+            long aid = ActorKey(u);
+            string uid = aid.ToString();
+            string nm = ActorRealName(u);
+            Registry.Row row = Registry.Find("U:" + uid);
+            bool known = row != null || _knownUids.Contains(uid);
+            if (!known) return;
+            if (string.IsNullOrEmpty(nm)) nm = row == null ? "" : row.name;
+            if (string.IsNullOrEmpty(nm)) return;
+
+            if (row == null)
+            {
+                object d0 = GameBridge.Get(u, "data");
+                int kills = -1, lvl = -1;
+                if (d0 != null) { kills = GameBridge.Int(d0, "kills", -1); lvl = GameBridge.Int(d0, "level", -1); }
+                int px0, py0; PosOf(u, out px0, out py0);
+                Registry.TouchActor(uid, nm, ActorRoleOf(u, d0), kills, lvl, px0, py0);
+                row = Registry.Find("U:" + uid);
+            }
+            if (row != null && row.state == Registry.StateDead) return;
+
+            string age = SafeCallInt(u, "getAge");
+            if (age.Length == 0) age = SafeCallInt(u, "get_age");
+            if (age.Length > 0) Registry.SetAttr("U:" + uid, "deathage", age);
+            string cause = DeathCauseCn(args);
+            if (cause.Length > 0) Registry.SetAttr("U:" + uid, "cause", cause);
+            Registry.MarkGone("U:" + uid, GameBridge.Year, true);
+            Debug.Log("[ChronicleClaw] 人物卒 · " + nm + " · U:" + uid + " · 第 " + GameBridge.Year + " 年" +
+                      (cause.Length > 0 ? " · " + cause : "") + (age.Length > 0 ? " · 年 " + age : ""));
         }
 
         static void FinishSpecialActors()
@@ -2257,6 +2523,7 @@ namespace ChronicleClaw
         static Dictionary<long, string> _favorites = new Dictionary<long, string>();
         static Dictionary<long, string> _possessed = new Dictionary<long, string>();
         static Dictionary<long, string> _followed = new Dictionary<long, string>();
+        static bool _favPrimed;   // 最爱/附身/跟随是否已立过开局基线（重启后不重报既存状态）
 
         static long ActorKey(object u)
         {
@@ -2380,6 +2647,15 @@ namespace ChronicleClaw
 
                 object fo = GameBridge.Call(u, "isCameraFollowingUnit");
                 if (fo is bool && (bool)fo) folNow[key] = name;
+            }
+
+            // 开局/换档后的第一轮只立基线：已经「神垂青/附身/跟随」的单位不重报一遍
+            // （以前重启一次就多一条「神之目随 X 而行」/「神垂青 X」）
+            if (!_favPrimed)
+            {
+                _favPrimed = true;
+                _favorites = favNow; _possessed = possNow; _followed = folNow;
+                return;
             }
 
             foreach (KeyValuePair<long, string> kv in favNow)
@@ -2555,9 +2831,14 @@ namespace ChronicleClaw
                 object item = GameBridge.Get(s, "_item");
                 if (item == null) item = GameBridge.Get(s, "asset");
                 if (item == null) continue;
-                string id = GameBridge.AssetId(item);
+                // 身份优先取**资产 id**（EquipmentAsset:ice_hammer），不是 Item 实例 id（getID()=流水号）：
+                // 实例 id 换一件同名装备就变，会把「换一把同样的锤子」误记成「神改装束」。
+                // 2026-12-20 实拍：item.getAsset() → EquipmentAsset，AssetId="ice_hammer"，AssetName="寒霜锤"。
+                object asset = GameBridge.Call(item, "getAsset");
+                string id = asset == null ? "" : GameBridge.AssetId(asset);
+                if (string.IsNullOrEmpty(id) || IsDigits(id)) id = GameBridge.AssetId(item);
                 if (string.IsNullOrEmpty(id)) continue;
-                string n = ItemName(item, id);
+                string n = ItemName(asset != null ? asset : item, id);
                 items.Add(n);
                 if (sb.Length > 0) sb.Append('\u0001');
                 sb.Append(id).Append('\u0002').Append(n);
@@ -2779,8 +3060,10 @@ namespace ChronicleClaw
                             continue;
                     }
                     if (!socSilent)
-                        Emit("edit", sf.Tag + "_" + ev,
-                             tmpl.Replace("{0}", name).Replace("{1}", id.Length > 0 ? n : oldName), true);
+                        // 神在乎/带圣痕的单位：社会关系变动是玩家用编辑器改的（神之编辑）→ 必录
+                        EmitUnit("edit", sf.Tag + "_" + ev,
+                             tmpl.Replace("{0}", name).Replace("{1}", id.Length > 0 ? n : oldName), u,
+                             sf.Tag + "_" + ev, recordable);
                 }
                 }
 
@@ -3118,6 +3401,7 @@ namespace ChronicleClaw
                         int gx, gy;
                         PosOf(item, out gx, out gy);
                         Registry.TouchGroup(kind, id, now[id], -1, gx, gy);
+                        TouchGroupExtra(kind, id, item);
                         DiffGroupTraitsOf(kind, item);
                         ScanGroupContent(kind, id, item);
                     }
@@ -3771,6 +4055,110 @@ namespace ChronicleClaw
             return false;
         }
 
+        // ---------- 神鉴：把游戏里现成的文字/数据读进来 ----------
+        // 王国/城市/氏族/宗教/文化/语言在游戏窗口里都有一大堆字段（格言、描述句、创立者、性格…）。
+        // 这里只做只读反射，读不到就留空，界面自动不显示那一行。
+
+        static readonly Dictionary<string, string> SpeciesCn = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            {"human","人类"},{"elf","精灵"},{"orc","兽人"},{"dwarf","矮人"},{"bandit","强盗"},
+            {"zombie","僵尸"},{"skeleton","骷髅"},{"crab","螃蟹"},{"crabzilla","蟹斯拉"},
+            {"cat","猫"},{"dog","狗"},{"wolf","狼"},{"sheep","绵羊"},{"chicken","鸡"},{"chicken_big","大鸡"},
+            {"bear","熊"},{"fox","狐狸"},{"rabbit","兔子"},{"deer","鹿"},{"penguin","企鹅"},
+            {"piranha","食人鱼"},{"rhino","犀牛"},{"frog","青蛙"},{"snake","蛇"},{"monkey","猴子"},
+            {"dragon","龙"},{"fairy","仙灵"},{"demon","恶魔"},{"angel","天使"},{"cow","牛"},{"goat","山羊"}
+        };
+
+        static string PrettySpecies(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "";
+            string t = s.Trim();
+            string cn;
+            if (SpeciesCn.TryGetValue(t, out cn)) return cn;
+            return t;
+        }
+
+        static string SafeCallStr(object o, string method)
+        {
+            try { object v = GameBridge.Call(o, method); return v == null ? "" : v.ToString().Trim(); } catch { return ""; }
+        }
+
+        static string SafeCallInt(object o, string method)
+        {
+            try { object v = GameBridge.Call(o, method); if (v == null) return ""; return Convert.ToInt64(v).ToString(); } catch { return ""; }
+        }
+
+        static void TouchKingdomExtra(object o, long kid)
+        {
+            if (o == null) return;
+            string id = "K:" + kid;
+            Registry.SetIf(id, "fd", SafeCallStr(o, "getFoundedDate"));
+            Registry.SetIf(id, "age", SafeCallInt(o, "getAge"));
+            string sp = SafeCallStr(o, "getSpecies");
+            if (sp.Length == 0) sp = GameBridge.DeepStr(o, "original_actor_asset", "");
+            Registry.SetIf(id, "sp", PrettySpecies(sp));
+            string orig = GameBridge.DeepStr(o, "original_actor_asset", "");
+            if (orig.Length > 0) Registry.SetIf(id, "orig", PrettySpecies(orig));
+            Registry.SetIf(id, "traits", SafeCallStr(o, "getTraitsAsLocalizedString"));
+            Registry.SetIf(id, "ren", SafeCallInt(o, "getRenown"));
+            Registry.SetIf(id, "popnow", SafeCallInt(o, "getPopulationTotal"));
+            MetaText.Refresh(id, o, 4f);
+        }
+
+        static void TouchCityExtra(object o, long cid)
+        {
+            if (o == null) return;
+            string id = "C:" + cid;
+            Registry.SetIf(id, "fd", SafeCallStr(o, "getFoundedDate"));
+            Registry.SetIf(id, "age", SafeCallInt(o, "getAge"));
+            string sp = SafeCallStr(o, "getSpecies");
+            if (sp.Length == 0) sp = GameBridge.DeepStr(o, "original_actor_asset", "");
+            Registry.SetIf(id, "sp", PrettySpecies(sp));
+            Registry.SetIf(id, "traits", SafeCallStr(o, "getTraitsAsLocalizedString"));
+            Registry.SetIf(id, "loy", SafeCallInt(o, "getCachedLoyalty"));
+            Registry.SetIf(id, "food", SafeCallInt(o, "getTotalFood"));
+            Registry.SetIf(id, "maxpop", SafeCallInt(o, "getPopulationMaximum"));
+            Registry.SetIf(id, "ren", SafeCallInt(o, "getRenown"));
+            MetaText.Refresh(id, o, 4f);
+        }
+
+        static void TouchGroupExtra(string kind, string gid, object item)
+        {
+            if (item == null) return;
+            string prefix = kind == "religion" ? "R:" : kind == "culture" ? "Cu:" :
+                            kind == "language" ? "L:" : "Cl:";
+            string id = prefix + gid;
+
+            Registry.SetIf(id, "motto", SafeCallStr(item, "getMotto"));
+            Registry.SetIf(id, "fd", SafeCallStr(item, "getFoundedDate"));
+            Registry.SetIf(id, "age", SafeCallInt(item, "getAge"));
+            string sp = SafeCallStr(item, "getSpecies");
+            if (sp.Length == 0) sp = GameBridge.DeepStr(item, "original_actor_asset", "");
+            Registry.SetIf(id, "sp", PrettySpecies(sp));
+            Registry.SetIf(id, "ren", SafeCallInt(item, "getRenown"));
+
+            string cn = GameBridge.DeepStr(item, "creator_name", "");
+            if (cn.Length == 0) cn = GameBridge.DeepStr(item, "founder_actor_name", "");
+            Registry.SetIf(id, "creator", cn);
+            string cc = GameBridge.DeepStr(item, "creator_city_name", "");
+            if (cc.Length == 0) cc = GameBridge.DeepStr(item, "founder_city_name", "");
+            Registry.SetIf(id, "ccity", cc);
+            string ck = GameBridge.DeepStr(item, "creator_kingdom_name", "");
+            if (ck.Length == 0) ck = GameBridge.DeepStr(item, "founder_kingdom_name", "");
+            Registry.SetIf(id, "ckingdom", ck);
+            Registry.SetIf(id, "cclan", GameBridge.DeepStr(item, "creator_clan_name", ""));
+
+            int books = GameBridge.DeepInt(item, "books_written", -1);
+            if (books >= 0) Registry.SetIf(id, "books", books.ToString());
+            if (kind == "language")
+            {
+                Registry.SetIf(id, "speakers", SafeCallInt(item, "getSpeakersNew"));
+            }
+
+            Registry.Row r = Registry.Find(id);
+            if (r != null && r.Keep) MetaText.Refresh(id, item, 8f);
+        }
+
         // ---------- 战争起止 ----------
         // 参考 mod「Chronicle」用的是 World.world.wars + war.main_attacker/main_defender（返回 Kingdom），
         // 但我们这版游戏（probe 实测）里没有 War 包装类，只有 WarData：
@@ -3803,16 +4191,27 @@ namespace ChronicleClaw
         {
             IList list = GameBridge.GetUnitList();
             if (list == null) return;
-            int cap = Math.Max(50, CfgInt("unit_cap"));
-            int guard = 0, sampled = 0;
-            for (int i = 0; i < list.Count && guard < cap && sampled < 300; i++, guard++)
+            // 旧逻辑只看死亡表前 300 个（cap=unit_cap），国王/名人常排在 300 名之后 → 永远采不到。
+            // 现在先按 id 判断「是否上过史」（便宜），命中才做重活；整张表上限 6000 防超大世界卡顿。
+            if (_knownUids.Count == 0)
             {
-                object u = list[i];
+                // 读档续写同线 / 基线时单位表尚未就绪 → 都没登记上时在这里补种，每 8 秒试一次
+                float nowS = UnityEngine.Time.realtimeSinceStartup;
+                if (nowS - _seedTryAt > 8f) { _seedTryAt = nowS; SeedNotableActors(); }
+                if (_knownUids.Count == 0) return;
+            }
+            int total = Math.Min(list.Count, 6000);
+            int sampled = 0;
+            for (int i = 0; i < total; i++)
+            {
+                object u = null;
+                try { u = list[i]; } catch { }
                 if (u == null) continue;
+                long ak = ActorKey(u);
+                string uid = ak.ToString();
+                if (!_knownUids.Contains(uid)) continue;
                 string nm = ActorRealName(u);
                 if (string.IsNullOrEmpty(nm)) continue;
-                string uid = ObjId(u).ToString();
-                if (!_knownUids.Contains(uid)) continue;   // 只跟踪上过史的人
                 object d = GameBridge.Get(u, "data");
                 int kills = d == null ? -1 : GameBridge.Int(d, "kills", -1);
                 if (kills < 0) kills = GameBridge.Int(u, "kills", -1);
@@ -3820,9 +4219,258 @@ namespace ChronicleClaw
                 int level = d == null ? -1 : GameBridge.Int(d, "level", -1);
                 int px, py;
                 PosOf(u, out px, out py);
-                Registry.TouchActor(uid, nm, "生灵", kills, level, px, py);
+                string role = ActorRoleOf(u, d);
+                Registry.TouchActor(uid, nm, role, kills, level, px, py);
+                TouchActorExtra(uid, u, d, role);
+                if (_actorProbed.Add(uid))
+                    Debug.Log("[ChronicleClaw] actor probe U:" + uid + " " + nm + " · " + role +
+                              " · age=" + SafeCallInt(u, "getAge") + " · sex=" + (CallBool(u, "isSexFemale") ? "F" : "M") +
+                              " · quote=" + (MetaText.UnitQuote(u).Length > 0 ? "有" : "无"));
                 sampled++;
             }
+        }
+
+        static readonly HashSet<string> _actorProbed = new HashSet<string>();
+        static float _seedTryAt = -999f;
+
+        /// <summary>基线时把「当世的贵人」先登记进神鉴：在位的国王、城主、军团长。
+        /// 没有这一步，世界载入后要到第一次 king_new 才有 U: 档案（此前神鉴人物永远空着）。</summary>
+        static void SeedNotableActors()
+        {
+            IList list = GameBridge.GetUnitList();
+            if (list == null) { Debug.Log("[ChronicleClaw] seed scan · 单位表为空"); return; }
+            int total = Math.Min(list.Count, 6000);
+            int seeded = 0;
+            int kings = 0, leaders = 0;
+            for (int i = 0; i < total && seeded < 80; i++)
+            {
+                object u = null;
+                try { u = list[i]; } catch { }
+                if (u == null) continue;
+                object d = GameBridge.Get(u, "data");
+                string role = ActorRoleOf(u, d);
+                if (role != "国王" && role != "城主" && role != "军团长") continue;
+                string nm = ActorRealName(u);
+                if (string.IsNullOrEmpty(nm)) continue;
+                string uid = ActorKey(u).ToString();
+                if (!_knownUids.Add(uid)) continue;
+                int kills = d == null ? -1 : GameBridge.Int(d, "kills", -1);
+                int level = d == null ? -1 : GameBridge.Int(d, "level", -1);
+                int px, py;
+                PosOf(u, out px, out py);
+                Registry.TouchActor(uid, nm, role, kills, level, px, py);
+                TouchActorExtra(uid, u, d, role);
+                _actorProbed.Add(uid);
+                Debug.Log("[ChronicleClaw] seed actor U:" + uid + " " + nm + " · " + role);
+                if (role == "国王") kings++; else if (role == "城主") leaders++;
+                seeded++;
+            }
+            Debug.Log("[ChronicleClaw] seed scan · 单位 " + total + " · 贵人 " + seeded + "（王 " + kings + " / 城主 " + leaders + "）");
+            if (seeded > 0) Registry.Save();
+        }
+
+        static readonly Dictionary<string, float> _quoteAt = new Dictionary<string, float>();
+
+        static bool CallBool(object o, string method)
+        {
+            try { object v = GameBridge.Call(o, method); return v is bool && (bool)v; } catch { return false; }
+        }
+
+        static string ActorRoleOf(object u, object d)
+        {
+            try
+            {
+                if (CallBool(u, "isKing")) return "国王";
+                if (CallBool(u, "isCityLeader")) return "城主";
+                if (CallBool(u, "get_is_army_captain")) return "军团长";
+            }
+            catch { }
+            string prof = d == null ? "" : GameBridge.Str(d, "profession", "");
+            switch (prof)
+            {
+                case "King": return "国王";
+                case "Leader": return "城主";
+                case "Warrior": return "战士";
+                case "Citizen": return "市民";
+                case "Nothing": return "无业者";
+                case "Unit": return "平民";
+                default: return prof.Length > 0 ? prof : "平民";
+            }
+        }
+
+        static string RowName(string key)
+        {
+            Registry.Row r = Registry.Find(key);
+            return r == null ? "" : r.name;
+        }
+
+        /// <summary>人物档案扩写：身份、年龄、性别、族类、所属（国/城/氏族/信仰/文化/语言）、
+        /// 特质、名望、心境、语录——全部来自游戏现成字段，只读。</summary>
+        static void TouchActorExtra(string uid, object u, object d, string role)
+        {
+            string id = "U:" + uid;
+            Registry.SetIf(id, "role", role);
+            string age = SafeCallInt(u, "getAge");
+            if (age.Length == 0) age = SafeCallInt(u, "get_age");
+            Registry.SetIf(id, "age", age);
+            string sex = CallBool(u, "isSexFemale") ? "女" : (CallBool(u, "isSexMale") ? "男" : "");
+            Registry.SetIf(id, "sex", sex);
+            object asset = GameBridge.Get(u, "asset");
+            string sid = asset == null ? "" : GameBridge.AssetId(asset);
+            string sp = sid.Length > 0 ? SpeciesName(asset, sid) : "";
+            if (string.IsNullOrEmpty(sp) || sp == sid) sp = PrettySpecies(sid);
+            Registry.SetIf(id, "sp", PrettySpecies(sp));
+            if (d != null)
+            {
+                int kid = GameBridge.Int(d, "civ_kingdom_id", -1);
+                if (kid >= 0) { string v = RowName("K:" + kid); if (v.Length > 0) Registry.SetAttr(id, "kingdom", v); }
+                int cid = GameBridge.Int(d, "cityID", -1);
+                if (cid >= 0) { string v = RowName("C:" + cid); if (v.Length > 0) Registry.SetAttr(id, "city", v); }
+                int clid = GameBridge.Int(d, "clan", -1);
+                if (clid >= 0) { string v = RowName("Cl:" + clid); if (v.Length > 0) Registry.SetAttr(id, "clan", v); }
+                int rid = GameBridge.Int(d, "religion", -1);
+                if (rid >= 0) { string v = RowName("R:" + rid); if (v.Length > 0) Registry.SetAttr(id, "religion", v); }
+                int cud = GameBridge.Int(d, "culture", -1);
+                if (cud >= 0) { string v = RowName("Cu:" + cud); if (v.Length > 0) Registry.SetAttr(id, "culture", v); }
+                int lang = GameBridge.Int(d, "language", -1);
+                if (lang >= 0) { string v = RowName("L:" + lang); if (v.Length > 0) Registry.SetAttr(id, "language", v); }
+                int ren = GameBridge.Int(d, "renown", -1);
+                if (ren >= 0) Registry.SetAttr(id, "renown", ren.ToString());
+            }
+            Registry.SetIf(id, "traits", SafeCallStr(u, "getTraitsAsLocalizedString"));
+            Registry.SetIf(id, "happy", SafeCallInt(u, "getHappiness"));
+            // 「有趣的生物」指标 + 本族寿命（名人栏目门槛用）
+            string ch = SafeCallInt(u, "get_current_children_count");
+            if (ch.Length == 0) ch = SafeCallInt(u, "_current_children");
+            if (ch.Length > 0) Registry.SetAttr(id, "children", ch);
+            if (d != null)
+            {
+                int money = GameBridge.Int(d, "money", -1);
+                if (money >= 0) Registry.SetAttr(id, "money", money.ToString());
+            }
+            int ageInt = 0;
+            int.TryParse(age, out ageInt);
+            int life = ActorLifespan(asset, sid, u, ageInt);
+            if (life > 0) Registry.SetIf(id, "life", life.ToString());
+            // 语录：游戏运行时给单位生成的那句（「……」）——隔一会儿才重抽，别每轮刷版本号
+            float now = UnityEngine.Time.realtimeSinceStartup;
+            float at;
+            if (!_quoteAt.TryGetValue(uid, out at) || now - at > 12f)
+            {
+                _quoteAt[uid] = now;
+                string q = MetaText.UnitQuote(u);
+                if (q.Length > 0) Registry.SetAttr(id, "quote", q);
+            }
+        }
+
+        static readonly Dictionary<string, int> _speciesLife = new Dictionary<string, int>();
+        static bool _lifeDiag;
+
+        /// <summary>本族寿命（年）：StatTool.getSecondsLife 的 IL 实证 = asset.base_stats["lifespan"] × 60。</summary>
+        static int ActorLifespan(object asset, string sid, object actor, int age)
+        {
+            if (asset == null) return -1;
+            string key = string.IsNullOrEmpty(sid) ? asset.GetHashCode().ToString() : sid;
+            int cached;
+            if (_speciesLife.TryGetValue(key, out cached) && cached > 0) return cached;
+            int life = -1;
+            try
+            {
+                // base_stats 声明在 BaseUnlockableAsset 上（基类是 private/protected 时
+                // Type.GetField 找不到继承字段，必须逐基类 DeclaredOnly 找）
+                object bs = null;
+                Type at = asset.GetType();
+                while (at != null && bs == null)
+                {
+                    FieldInfo bf = at.GetField("base_stats", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly);
+                    if (bf != null) bs = bf.GetValue(asset);
+                    at = at.BaseType;
+                }
+                if (bs != null)
+                {
+                    MethodInfo m = bs.GetType().GetMethod("get", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance,
+                        null, new[] { typeof(string) }, null);
+                    if (m == null)
+                        m = bs.GetType().GetMethod("get_Item", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance,
+                            null, new[] { typeof(string) }, null);
+                    if (m != null)
+                    {
+                        object v = m.Invoke(bs, new object[] { "lifespan" });
+                        float f = 0f;
+                        if (v != null) { try { f = Convert.ToSingle(v); } catch { } }
+                        if (f <= 0f)
+                        {
+                            // 字典可能尚未装配：退回 _stats_list 逐项找 id == "lifespan"
+                            FieldInfo lbf = bs.GetType().GetField("_stats_list", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                            IEnumerable sl = lbf == null ? null : lbf.GetValue(bs) as IEnumerable;
+                            if (sl != null)
+                                foreach (object c in sl)
+                                {
+                                    if (c == null) continue;
+                                    string cid = GameBridge.Str(c, "id", "");
+                                    if (cid != "lifespan") continue;
+                                    object cv = GameBridge.Get(c, "value");
+                                    if (cv != null) f = Convert.ToSingle(cv);
+                                    break;
+                                }
+                        }
+                        if (f > 0f) life = Math.Max(1, (int)Math.Round(f));
+                        if (life <= 0)
+                        {
+                            // 备选键（本地化表里有 lifespan_male / lifespan_female）
+                            string[] alt = { "lifespan_male", "lifespan_female", "max_lifespan", "max_age" };
+                            for (int ai = 0; ai < alt.Length && life <= 0; ai++)
+                            {
+                                try
+                                {
+                                    object av = m.Invoke(bs, new object[] { alt[ai] });
+                                    float af = av == null ? 0f : Convert.ToSingle(av);
+                                    if (af > 0f) life = Math.Max(1, (int)Math.Round(af));
+                                }
+                                catch { }
+                            }
+                        }
+                    }
+                }
+                // 兜底：游戏自己的 age/lifespan 比例（Actor.getAgeRatio）→ 寿命 = 年龄 / 比例
+                if (life <= 0 && actor != null && age > 0)
+                {
+                    try
+                    {
+                        object rv = GameBridge.Call(actor, "getAgeRatio");
+                        float r = rv == null ? 0f : Convert.ToSingle(rv);
+                        if (r > 0.002f)
+                        {
+                            int est = (int)Math.Round(age / r);
+                            if (est >= 1 && est <= 5000) life = est;
+                        }
+                    }
+                    catch { }
+                }
+                if (!_lifeDiag)
+                {
+                    _lifeDiag = true;
+                    Debug.Log("[ChronicleClaw] lifespan probe · " + key + " · bs=" + (bs != null) + " · life=" + life + " · age=" + age);
+                    if (life <= 0 && bs != null)
+                    {
+                        try
+                        {
+                            FieldInfo lbf2 = bs.GetType().GetField("_stats_list", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                            IEnumerable sl2 = lbf2 == null ? null : lbf2.GetValue(bs) as IEnumerable;
+                            string ids = "";
+                            if (sl2 != null) foreach (object c in sl2) ids += GameBridge.Str(c, "id", "?") + ",";
+                            Debug.Log("[ChronicleClaw] lifespan probe stats: " + ids);
+                        }
+                        catch (Exception ex2) { Debug.Log("[ChronicleClaw] lifespan probe ex2: " + ex2.Message); }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                if (!_lifeDiag) { _lifeDiag = true; Debug.Log("[ChronicleClaw] lifespan probe 异常: " + ex.Message); }
+            }
+            if (life > 0) _speciesLife[key] = life;
+            return life;
         }
 
         static long ObjId(object o)
@@ -3967,6 +4615,901 @@ namespace ChronicleClaw
                             warEid.ContainsKey(kv.Key) ? warEid[kv.Key] : "",
                             warName.ContainsKey(kv.Key) ? warName[kv.Key] : kv.Value, null, "war_end");
             _wars = now;
+        }
+
+        // ---------- 联盟（alliances） ----------
+        // MapBox.alliances 是 AllianceManager（真列表在 .list）。
+        // AllianceData 的字段：motto / kingdoms(List<Int64>) / founder_* / alliance_type。
+        // 只记三件事：新盟、成员进出、解体；开局已有的盟做基线（不倾倒）。
+
+        static Dictionary<string, string> _allianceSig = new Dictionary<string, string>();   // aid → sig(name\1motto\1members)
+        static readonly Dictionary<long, string> _kingAlliance = new Dictionary<long, string>();      // 王国 id → 盟名
+        static Dictionary<string, string> _allianceNames = new Dictionary<string, string>(); // aid → 盟名
+        static bool _allianceInit;
+
+        static List<long> ReadLongIds(object raw)
+        {
+            List<long> ids = new List<long>();
+            if (raw == null || raw is string) return ids;
+            IEnumerable e = raw as IEnumerable;
+            if (e == null) return ids;
+            foreach (object o in e)
+            {
+                if (o == null) continue;
+                try { ids.Add(Convert.ToInt64(o)); } catch { }
+            }
+            return ids;
+        }
+
+        static string RealmNameOf(long id)
+        {
+            if (id < 0) return "";
+            Registry.Row r = Registry.Find("K:" + id);
+            if (r != null && !string.IsNullOrEmpty(r.name)) return r.name;
+            IList ks = GameBridge.GetList("kingdoms", "Kingdom");
+            if (ks != null)
+                for (int i = 0; i < ks.Count && i < 2000; i++)
+                {
+                    object k = null;
+                    try { k = ks[i]; } catch { }
+                    if (k != null && ObjId(k) == id) { string n = NameOf(k); if (!string.IsNullOrEmpty(n)) return n; }
+                }
+            return "";
+        }
+
+        static string CityNameOf(long id)
+        {
+            if (id < 0) return "";
+            Registry.Row r = Registry.Find("C:" + id);
+            return r == null ? "" : r.name;
+        }
+
+        static string ActorNameOf(long id)
+        {
+            if (id < 0) return "";
+            Registry.Row r = Registry.Find("U:" + id);
+            if (r != null && !string.IsNullOrEmpty(r.name)) return r.name;
+            IList ul = GameBridge.GetUnitList();
+            if (ul != null)
+                for (int i = 0; i < ul.Count && i < 4000; i++)
+                {
+                    object u = null;
+                    try { u = ul[i]; } catch { }
+                    if (u != null && ActorKey(u) == id) { string n = ActorMetaName(u); if (!string.IsNullOrEmpty(n)) return n; }
+                }
+            return "";
+        }
+
+        static string AllianceNameOf(long id)
+        {
+            if (id < 0) return "";
+            string n;
+            if (_allianceNames.TryGetValue(id.ToString(), out n)) return n;
+            return "";
+        }
+
+        static string WarNameOf(long id)
+        {
+            if (id < 0) return "";
+            IList ws = GameBridge.GetList("wars");
+            if (ws == null) return "";
+            for (int i = 0; i < ws.Count && i < 200; i++)
+            {
+                object w = null;
+                try { w = ws[i]; } catch { }
+                if (w == null || ObjId(w) != id) continue;
+                try { string key; return WarLabel(w, out key) ?? ""; } catch { return ""; }
+            }
+            return "";
+        }
+
+        static void SetKingdomAlliance(long kid, string aname)
+        {
+            string prev;
+            bool had = _kingAlliance.TryGetValue(kid, out prev);
+            if (string.IsNullOrEmpty(aname))
+            {
+                if (!had) return;
+                _kingAlliance.Remove(kid);
+                Registry.SetAttr("K:" + kid, "alliance", "");
+            }
+            else
+            {
+                if (had && prev == aname) return;
+                _kingAlliance[kid] = aname;
+                Registry.SetAttr("K:" + kid, "alliance", aname);
+            }
+        }
+
+        static void DiffAlliances()
+        {
+            IList list = GameBridge.GetList("alliances");
+            if (list == null) return;
+
+            Dictionary<string, string> sigs = new Dictionary<string, string>();
+            Dictionary<string, string> names = new Dictionary<string, string>();
+            Dictionary<string, string> mottos = new Dictionary<string, string>();
+            Dictionary<string, List<long>> memberIds = new Dictionary<string, List<long>>();
+            Dictionary<string, List<string>> memberNames = new Dictionary<string, List<string>>();
+            Dictionary<string, string> eids = new Dictionary<string, string>();
+
+            int guard = 0;
+            for (int i = 0; i < list.Count && guard < 200; i++, guard++)
+            {
+                object a = null;
+                try { a = list[i]; } catch { }
+                if (a == null) continue;
+                string aid = ObjId(a).ToString();
+                string nm = MetaObjName(a);
+                if (string.IsNullOrEmpty(nm)) nm = "第 " + aid + " 盟";
+                string motto = GameBridge.DeepStr(a, "motto", "");
+                List<long> kids = ReadLongIds(GameBridge.Deep(a, "kingdoms"));
+                List<string> kn = new List<string>();
+                StringBuilder eid = new StringBuilder("A:" + aid);
+                for (int j = 0; j < kids.Count; j++)
+                {
+                    string k = RealmNameOf(kids[j]);
+                    if (string.IsNullOrEmpty(k)) k = "#" + kids[j];
+                    kn.Add(k);
+                    if (kids[j] >= 0) eid.Append("|K:").Append(kids[j]);
+                }
+                List<string> sorted = new List<string>(kn);
+                sorted.Sort(StringComparer.Ordinal);
+                sigs[aid] = nm + "\u0001" + motto + "\u0001" + string.Join("、", sorted.ToArray());
+                names[aid] = nm; mottos[aid] = motto; memberIds[aid] = kids; memberNames[aid] = kn;
+                eids[aid] = eid.ToString();
+            }
+
+            // 王国 → 盟名（神鉴王国志用；也是 plots 找目标联盟名的缓存）
+            Dictionary<long, string> kingNow = new Dictionary<long, string>();
+            foreach (KeyValuePair<string, List<long>> kv in memberIds)
+                foreach (long kid in kv.Value)
+                    if (kid >= 0) kingNow[kid] = names[kv.Key];
+            _allianceNames = new Dictionary<string, string>(names);
+
+            // 活档案：联盟入神鉴「群体 · 联盟」。每轮刷新；解体时标亡（见下方 dissolved 分支）。
+            foreach (KeyValuePair<string, List<long>> kv0 in memberIds)
+            {
+                string aid0 = kv0.Key;
+                string nm0 = names.ContainsKey(aid0) ? names[aid0] : "";
+                if (string.IsNullOrEmpty(nm0)) nm0 = "第 " + aid0 + " 盟";
+                Registry.TouchGroup("alliance", aid0, nm0, -1, -1, -1);
+                string rid = Registry.PrefixOf("alliance") + aid0;
+                Registry.SetIf(rid, "motto", mottos[aid0]);
+                Registry.SetAttr(rid, "mem", string.Join("、", memberNames[aid0].ToArray()));
+                Registry.SetAttr(rid, "members", memberNames[aid0].Count.ToString());
+            }
+
+            if (!_allianceInit)
+            {
+                _allianceInit = true;
+                _allianceSig = sigs;
+                foreach (KeyValuePair<long, string> kv in kingNow) SetKingdomAlliance(kv.Key, kv.Value);
+                return;   // 开局基线：已有联盟不倾倒
+            }
+
+            foreach (KeyValuePair<string, string> kv in sigs)
+            {
+                string aid = kv.Key;
+                string prevSig;
+                if (!_allianceSig.TryGetValue(aid, out prevSig))
+                {
+                    // 新盟刚立时成员表可能还是空的（游戏先建盟、诸国随后才入盟）——不能写成「 结盟，号「X」」空主语
+                    string memStr = string.Join("、", memberNames[aid].ToArray());
+                    string mottoPart = string.IsNullOrEmpty(mottos[aid]) ? "" : "，盟约：「" + mottos[aid] + "」";
+                    string body = memStr.Length > 0
+                        ? memStr + " 结盟，号「" + names[aid] + "」" + mottoPart + "。"
+                        : "新盟立，号「" + names[aid] + "」" + mottoPart + "。";
+                    EmitObj("war", "alliance_new", body, true, eids[aid],
+                            names[aid] + "|" + string.Join("|", memberNames[aid].ToArray()), null, "alliance_new");
+                    continue;
+                }
+                if (prevSig == kv.Value) continue;
+
+                string[] oldParts = prevSig.Split('\u0001');
+                HashSet<string> oldMem = new HashSet<string>(oldParts.Length > 2 && oldParts[2].Length > 0 ? oldParts[2].Split('、') : new string[0]);
+                HashSet<string> newMem = new HashSet<string>(memberNames[aid]);
+                foreach (string m in newMem)
+                    if (m.Length > 0 && !oldMem.Contains(m))
+                        EmitObj("war", "alliance_join", m + " 入盟「" + names[aid] + "」。", true, eids[aid],
+                                names[aid] + "|" + m, null, "alliance_join");
+                foreach (string m in oldMem)
+                    if (m.Length > 0 && !newMem.Contains(m))
+                        EmitObj("war", "alliance_leave", m + " 退出「" + names[aid] + "」。", true, eids[aid],
+                                names[aid] + "|" + m, null, "alliance_leave");
+                string oldMotto = oldParts.Length > 1 ? oldParts[1] : "";
+                if (oldMotto != mottos[aid] && !string.IsNullOrEmpty(mottos[aid]))
+                    EmitObj("war", "alliance_motto", "联盟「" + names[aid] + "」改立盟约：「" + mottos[aid] + "」。", true,
+                            eids[aid], names[aid], null, "alliance_motto");
+            }
+            foreach (KeyValuePair<string, string> kv in _allianceSig)
+            {
+                if (sigs.ContainsKey(kv.Key)) continue;
+                string oldName = kv.Value.Split('\u0001')[0];
+                EmitObj("war", "alliance_dissolved", "联盟「" + oldName + "」解体。", true,
+                        "A:" + kv.Key, oldName, null, "alliance_dissolved");
+                Registry.MarkGone(Registry.PrefixOf("alliance") + kv.Key, GameBridge.Year, false);
+            }
+
+            foreach (KeyValuePair<long, string> kv in kingNow) SetKingdomAlliance(kv.Key, kv.Value);
+            List<long> stale = new List<long>();
+            foreach (KeyValuePair<long, string> kv in _kingAlliance) if (!kingNow.ContainsKey(kv.Key)) stale.Add(kv.Key);
+            foreach (long kid in stale) SetKingdomAlliance(kid, null);
+
+            _allianceSig = sigs;
+        }
+
+        // ---------- 军队（armies） ----------
+        // 0.51.2：ArmyData : MetaObjectData（id_city / id_captain / id_kingdom / past_captains）。
+        // MapBox.armies 是管理器，真列表在 .list。入神鉴「群体 · 军队」，起军/易将/解散入史。
+
+        static Dictionary<string, string> _armySig = new Dictionary<string, string>();
+        static bool _armyInit;
+
+        // 易将降噪（2026-12-20，作者反馈：打仗时将领阵亡→立刻补人→新将又速亡，易将一句接一句刷屏）。
+        // 改为「易将潮」合并：同一支军，相邻两次易将相隔 ≤ 窗口（设置「易将合并年数」，默认 5 年）→ 归入同一潮；
+        // 潮水落定（连续超过窗口年不再易将，或该军解散）才落一条：
+        //   一次  →「X」易将，以 A 为将。／落笔迟于事发时写「「X」于第 N 年易将，以 A 为将。」
+        //   多次  →「X」自第 N 年至第 M 年，两易其将：A、B 相继为将。
+        // 战时另算：该军所属王国正在打仗（_wars）→ 潮不因窗口到期而落条，一直挂到战事平息（或挂满
+        // ARMY_CAP_WAR_SPAN 年）才一次写全——「战事一起，某军几易其将」；战歇下一轮即刻落条。
+        // 落条时间＝潮水落定的那一轮（与「改名延迟确认」同一口径：迟几年落笔，但一句写全）；
+        // 「Am:id」的 captain 即时更新、caps（历任将）每次易将都追加，神鉴档案不失真。
+        const int ARMY_CAP_WAR_SPAN = 20;   // 年：战时挂账上限（防长年战事把潮越拖越大）
+        static int ArmyCapWaveYears()
+        {
+            int w = CfgInt("army_wave");
+            return w < 0 ? 0 : (w > 50 ? 50 : w);
+        }
+        class ArmyCapWave { public string army = "", kingdom = ""; public int firstYear, lastYear; public bool sawWar; public List<string> caps = new List<string>(); }
+        static readonly Dictionary<string, ArmyCapWave> _armyCapPend = new Dictionary<string, ArmyCapWave>();
+
+        /// <summary>该王国是否正在打仗（DiffWars 维护的 _wars：值形如「A 与 B」「A 向世间宣战」）。</summary>
+        static bool KingdomAtWar(string kn)
+        {
+            if (string.IsNullOrEmpty(kn) || _wars.Count == 0) return false;
+            string with = kn + " 与 ", dec = kn + " 向世间宣战", suffix = " 与 " + kn;
+            foreach (KeyValuePair<string, string> kv in _wars)
+            {
+                string v = kv.Value;
+                if (string.IsNullOrEmpty(v)) continue;
+                if (v.StartsWith(with, StringComparison.Ordinal) || v.EndsWith(suffix, StringComparison.Ordinal) ||
+                    v.StartsWith(dec, StringComparison.Ordinal))
+                    return true;
+            }
+            return false;
+        }
+
+        static string CityNameById(long id)
+        {
+            if (id < 0) return "";
+            Registry.Row r = Registry.Find("C:" + id);
+            if (r != null && !string.IsNullOrEmpty(r.name)) return r.name;
+            IList cs = GameBridge.GetList("cities", "City");
+            int guard = 0;
+            if (cs != null)
+                for (int i = 0; i < cs.Count && guard++ < 500; i++)
+                {
+                    object c = null; try { c = cs[i]; } catch { }
+                    if (c == null) continue;
+                    if (IdOf(c, i) == id) return NameOf(c);
+                }
+            return "";
+        }
+
+        static string ActorNameById(long id)
+        {
+            if (id < 0) return "";
+            Registry.Row r = Registry.Find("U:" + id);
+            if (r != null && !string.IsNullOrEmpty(r.name)) return r.name;
+            IList us = GameBridge.GetUnitList();
+            int guard = 0;
+            if (us != null)
+                for (int i = 0; i < us.Count && guard++ < 6000; i++)
+                {
+                    object u = null; try { u = us[i]; } catch { }
+                    if (u == null) continue;
+                    if (ActorKey(u) == id)
+                    {
+                        string n = ActorMetaName(u);
+                        if (!string.IsNullOrEmpty(n)) return n;
+                    }
+                }
+            return "";
+        }
+
+        static void DiffArmies()
+        {
+            IList list = null;
+            try { list = GameBridge.GetList("armies", "Army"); } catch { }
+            if (list == null) return;
+
+            Dictionary<string, string> sigs = new Dictionary<string, string>();
+            Dictionary<string, string> names = new Dictionary<string, string>();
+            Dictionary<string, string> caps = new Dictionary<string, string>();
+            Dictionary<string, string> citys = new Dictionary<string, string>();
+            Dictionary<string, string> kings = new Dictionary<string, string>();
+            int guard = 0;
+            for (int i = 0; i < list.Count && guard < 300; i++, guard++)
+            {
+                object a = null; try { a = list[i]; } catch { }
+                if (a == null) continue;
+                string aid = ObjId(a).ToString();
+                string nm = MetaObjName(a);
+                if (string.IsNullOrEmpty(nm) || IsDigits(nm)) nm = "军团";
+                long cid = GameBridge.DeepInt(a, "id_city", -1);
+                long kid = GameBridge.DeepInt(a, "id_kingdom", -1);
+                long capId = GameBridge.DeepInt(a, "id_captain", -1);
+                string cn = CityNameById(cid), kn = RealmNameOf(kid), cap = capId >= 0 ? ActorNameById(capId) : "";
+                names[aid] = nm; caps[aid] = cap; citys[aid] = cn; kings[aid] = kn;
+                sigs[aid] = nm + "\u0001" + cn + "\u0001" + kn + "\u0001" + capId;
+
+                Registry.TouchGroup("army", aid, nm, -1, -1, -1);
+                string rid = Registry.PrefixOf("army") + aid;
+                Registry.SetIf(rid, "ccity", cn);
+                Registry.SetIf(rid, "kingdom", kn);
+                Registry.SetIf(rid, "captain", cap);
+                if (capId >= 0) Registry.SetIf(rid, "capid", capId.ToString());
+            }
+
+            if (!_armyInit)
+            {
+                _armyInit = true; _armySig = sigs;
+                Debug.Log("[ChronicleClaw] DiffArmies 基线 · " + sigs.Count + " 军");
+                return;
+            }
+
+            FlushExpiredArmyCapWaves();   // 先结算已落定的易将潮（含战事刚歇的），再处理这一轮的新变化
+
+            foreach (KeyValuePair<string, string> kv in sigs)
+            {
+                string aid = kv.Key;
+                string prev;
+                if (!_armySig.TryGetValue(aid, out prev))
+                {
+                    string cn = citys[aid], kn = kings[aid], cap = caps[aid];
+                    StringBuilder sb = new StringBuilder();
+                    if (!string.IsNullOrEmpty(cn)) sb.Append(cn).Append(" 编成一军");
+                    else if (!string.IsNullOrEmpty(kn)) sb.Append(kn).Append(" 编成一军");
+                    else sb.Append("新军编成");
+                    sb.Append("（").Append(names[aid]).Append("）");
+                    if (!string.IsNullOrEmpty(cap)) sb.Append("，以 ").Append(cap).Append(" 为将");
+                    sb.Append("。");
+                    EmitObj("group", "army_new", sb.ToString(), true, "Am:" + aid,
+                            names[aid] + (cap.Length > 0 ? "|" + cap : ""), null, "army_new");
+                    Registry.SetAttr("Am:" + aid, "caps", GameBridge.Year + " " + cap);
+                    continue;
+                }
+                if (prev == kv.Value) continue;
+
+                string[] op = prev.Split('\u0001');
+                string oldCap = op.Length > 3 ? op[3] : "", newCapId = kv.Value.Split('\u0001')[3];
+                if (op.Length > 3 && oldCap != newCapId && !string.IsNullOrEmpty(caps[aid]))
+                {
+                    string cap = caps[aid];
+                    bool atWar = KingdomAtWar(kings[aid]);
+                    ArmyCapWave w;
+                    if (!_armyCapPend.TryGetValue(aid, out w) || (!atWar && GameBridge.Year - w.lastYear > ArmyCapWaveYears()))
+                    {
+                        if (w != null) FlushArmyCapWave(aid);   // 上一潮已断：先把它落条，再起新潮
+                        w = new ArmyCapWave();
+                        w.firstYear = GameBridge.Year;
+                        _armyCapPend[aid] = w;
+                    }
+                    w.army = names[aid];
+                    w.kingdom = kings[aid];
+                    w.caps.Add(cap);
+                    w.lastYear = GameBridge.Year;
+                    if (atWar) w.sawWar = true;   // 战时这一潮不按窗口落条，等战歇再一并写
+                    Registry.SetAttr("Am:" + aid, "captain", cap);
+                    string hist = Registry.Find("Am:" + aid) != null ? Registry.Find("Am:" + aid).Get("caps") : "";
+                    Registry.SetAttr("Am:" + aid, "caps", (hist.Length > 0 ? hist + "、" : "") + GameBridge.Year + " " + cap);
+                }
+                if (op.Length > 0 && op[0] != names[aid] && names[aid].Length > 0)
+                {
+                    EmitObj("group", "army_rename", "军队「" + op[0] + "」更名「" + names[aid] + "」。", true,
+                            "Am:" + aid, names[aid], null, "army_rename");
+                }
+            }
+            foreach (KeyValuePair<string, string> kv in _armySig)
+            {
+                if (sigs.ContainsKey(kv.Key)) continue;
+                string oldName = kv.Value.Split('\u0001')[0];
+                FlushArmyCapWave(kv.Key);   // 军散前先把还没落条的易将潮结算掉，免丢
+                EmitObj("group", "army_gone", "「" + oldName + "」一军解散。", true,
+                        "Am:" + kv.Key, oldName, null, "army_gone");
+                Registry.MarkGone(Registry.PrefixOf("army") + kv.Key, GameBridge.Year, false);
+            }
+            _armySig = sigs;
+        }
+
+        static string ZhNum(int n)
+        {
+            string[] d = { "零", "一", "两", "三", "四", "五", "六", "七", "八", "九", "十" };
+            return (n >= 0 && n < d.Length) ? d[n] : n.ToString();
+        }
+
+        /// <summary>把某军的「易将潮」落成一条史文（一潮一条；一次沿用旧句，多次合写）。</summary>
+        static void FlushArmyCapWave(string aid)
+        {
+            ArmyCapWave w;
+            if (!_armyCapPend.TryGetValue(aid, out w)) return;
+            _armyCapPend.Remove(aid);
+            int n = w.caps.Count;
+            if (n <= 0) return;
+            string body;
+            if (n == 1)
+            {
+                if (w.firstYear != GameBridge.Year)
+                    body = "「" + w.army + "」于第 " + w.firstYear.ToString("N0") + " 年易将，以 " + w.caps[0] + " 为将。";
+                else
+                    body = "「" + w.army + "」易将，以 " + w.caps[0] + " 为将。";
+            }
+            else
+            {
+                StringBuilder sb = new StringBuilder();
+                sb.Append("「").Append(w.army).Append("」");
+                if (w.firstYear != w.lastYear)
+                    sb.Append("自第 ").Append(w.firstYear.ToString("N0")).Append(" 年至第 ").Append(w.lastYear.ToString("N0")).Append(" 年，");
+                else
+                    sb.Append("一年之内，");
+                sb.Append(ZhNum(n)).Append("易其将：").Append(string.Join("、", w.caps.ToArray())).Append(" 相继为将。");
+                body = sb.ToString();
+            }
+            EmitObj("group", "army_captain", body, true, "Am:" + aid, w.army + "|" + w.caps[n - 1], null, "army_captain");
+        }
+
+        /// <summary>结算已经落定的易将潮：平时＝连续超过窗口年没有再易将；
+        /// 战时只在「潮里已有战时换将」（sawWar）时才挂账 —— 挂到战歇或挂满 ARMY_CAP_WAR_SPAN 年才一次写全；
+        /// 战前遗留的普通潮不因开战而滞留，照常按窗口落条。</summary>
+        static void FlushExpiredArmyCapWaves()
+        {
+            if (_armyCapPend.Count == 0) return;
+            int wave = ArmyCapWaveYears();
+            List<string> done = null;
+            foreach (KeyValuePair<string, ArmyCapWave> kv in _armyCapPend)
+            {
+                ArmyCapWave w = kv.Value;
+                bool atWar = KingdomAtWar(w.kingdom);
+                bool expire;
+                if (atWar && w.sawWar) expire = GameBridge.Year - w.firstYear > ARMY_CAP_WAR_SPAN;   // 战时挂账（有上限）
+                else expire = GameBridge.Year - w.lastYear > wave || w.sawWar;                     // 窗口过／战事刚歇
+                if (expire)
+                {
+                    if (done == null) done = new List<string>();
+                    done.Add(kv.Key);
+                }
+            }
+            if (done == null) return;
+            for (int i = 0; i < done.Count; i++) FlushArmyCapWave(done[i]);
+        }
+
+        // ---------- 图书（books） ----------
+        // 0.51.2：MapBox.books 是 BookManager（真列表在 .list）；BookData 带
+        // author_* / kingdom / city / clan / language / culture / religion / book_type / times_read。
+        // 记两件事：新书著成、书籍亡佚；首轮基线静默。
+
+        static Dictionary<string, string> _bookSig = new Dictionary<string, string>();
+        static bool _bookInit;
+        static Dictionary<string, string> _bookTypeName;
+        static bool _bookTypeTried;
+
+        static string BookTypeName(string typeId)
+        {
+            if (string.IsNullOrEmpty(typeId)) return "";
+            if (!_bookTypeTried)
+            {
+                _bookTypeTried = true;
+                _bookTypeName = new Dictionary<string, string>();
+                try
+                {
+                    object am = GameBridge.StaticField("AssetManager", "_instance");
+                    object lib = am != null ? GameBridge.Get(am, "book_types") : null;
+                    IEnumerable en = null;
+                    if (lib != null)
+                    {
+                        object l = GameBridge.Call(lib, "getList");
+                        if (l == null) l = GameBridge.Get(lib, "list");
+                        en = l as IEnumerable;
+                    }
+                    if (en != null)
+                        foreach (object a in en)
+                        {
+                            if (a == null) continue;
+                            string id = GameBridge.AssetId(a);
+                            if (string.IsNullOrEmpty(id)) continue;
+                            string loc = "";
+                            object lid = GameBridge.Call(a, "getLocaleID");
+                            if (lid != null)
+                            {
+                                string key = lid.ToString();
+                                loc = GameBridge.LocText(key);
+                                if (loc == key) loc = "";
+                            }
+                            if (string.IsNullOrEmpty(loc)) loc = GameBridge.LocText(id + "_title");
+                            if (string.IsNullOrEmpty(loc) || loc == id) loc = GameBridge.LocText(id);
+                            if (!string.IsNullOrEmpty(loc) && loc != id) _bookTypeName[id] = loc;
+                        }
+                }
+                catch { }
+            }
+            string n;
+            if (_bookTypeName != null && _bookTypeName.TryGetValue(typeId, out n) && !string.IsNullOrEmpty(n)) return n;
+            // 本地化键规范（en_locale 实证）：book_type_<id>
+            string l0 = typeId.StartsWith("book_type_", StringComparison.Ordinal) ? typeId : "book_type_" + typeId;
+            string l2 = GameBridge.LocText(l0);
+            if (!string.IsNullOrEmpty(l2) && l2 != l0) return l2;
+            l2 = GameBridge.LocText(typeId);
+            return (!string.IsNullOrEmpty(l2) && l2 != typeId) ? l2 : "";
+        }
+
+        static void DiffBooks()
+        {
+            if (!CatEnabled("book")) return;
+            IList list = null;
+            try { list = GameBridge.GetList("books", "Book"); } catch { }
+            if (list == null) return;
+
+            Dictionary<string, string> now = new Dictionary<string, string>();
+            Dictionary<string, BookRow> rows = new Dictionary<string, BookRow>();
+            int guard = 0;
+            for (int i = 0; i < list.Count && guard < 800; i++, guard++)
+            {
+                object b = null; try { b = list[i]; } catch { }
+                if (b == null) continue;
+                string bid = ObjId(b).ToString();
+                object d = GameBridge.Get(b, "data");
+                if (d == null) d = b;
+                string nm = MetaObjName(b);
+                if (string.IsNullOrEmpty(nm) || IsDigits(nm)) nm = "无名之书";
+                BookRow br = new BookRow();
+                br.id = bid; br.name = nm;
+                br.typeId = GameBridge.DeepStr(d, "book_type", "");
+                br.typeName = BookTypeName(br.typeId);
+                br.author = GameBridge.DeepStr(d, "author_name", "");
+                br.city = GameBridge.DeepStr(d, "author_city_name", "");
+                br.kingdom = GameBridge.DeepStr(d, "author_kingdom_name", "");
+                br.clan = GameBridge.DeepStr(d, "author_clan_name", "");
+                br.culture = GameBridge.DeepStr(d, "culture_name", "");
+                br.religion = GameBridge.DeepStr(d, "religion_name", "");
+                br.language = GameBridge.DeepStr(d, "language_name", "");
+                rows[bid] = br;
+                now[bid] = nm + "\u0001" + br.author + "\u0001" + br.typeId + "\u0001" + br.city;
+            }
+
+            if (!_bookInit)
+            {
+                _bookInit = true; _bookSig = now;
+                string sample = "";
+                foreach (BookRow br0 in rows.Values) { sample = br0.name + "(" + br0.typeId + "→" + br0.typeName + ")"; break; }
+                Debug.Log("[ChronicleClaw] DiffBooks 基线 · " + now.Count + " 本 · 类型表 " +
+                          (_bookTypeName == null ? -1 : _bookTypeName.Count) + " · " + sample);
+                return;
+            }
+
+            foreach (KeyValuePair<string, string> kv in now)
+            {
+                string prev;
+                if (_bookSig.TryGetValue(kv.Key, out prev) && prev == kv.Value) continue;
+                if (prev != null) continue;   // 同一本书改字段（如更名/归城）不重复记「著成」
+                BookRow br = rows[kv.Key];
+                StringBuilder sb = new StringBuilder();
+                sb.Append(br.author.Length > 0 ? br.author : "无名氏");
+                sb.Append(" 著《").Append(br.name).Append("》成");
+                if (br.typeName.Length > 0 && br.typeName != br.typeId)
+                    sb.Append(br.typeName.EndsWith("书", StringComparison.Ordinal)
+                        ? "，为" + br.typeName                 // 兵书 →「为兵书」，不写成「兵书之书」
+                        : "，为" + br.typeName + "之书");
+                if (br.city.Length > 0) sb.Append("，属 ").Append(br.city);
+                else if (br.kingdom.Length > 0) sb.Append("，属 ").Append(br.kingdom);
+                sb.Append("。");
+                EmitObj("book", "book_written", sb.ToString(), true, "B:" + br.id,
+                        br.name + "|" + br.author, null, "book_written");
+            }
+            foreach (KeyValuePair<string, string> kv in _bookSig)
+            {
+                if (now.ContainsKey(kv.Key)) continue;
+                string oldName = kv.Value.Split('\u0001')[0];
+                EmitObj("book", "book_lost", "《" + oldName + "》亡佚。", true, "B:" + kv.Key, oldName, null, "book_lost");
+            }
+            _bookSig = now;
+        }
+
+        class BookRow
+        {
+            public string id = "", name = "", typeId = "", typeName = "", author = "", city = "", kingdom = "",
+                          clan = "", culture = "", religion = "", language = "";
+        }
+
+        // ---------- 原版左上角世界提示（WorldLog）实时补录 ----------
+        // 游戏自己的 WorldLog 会弹左上角提示：王崩/遇弑/弃都/去位、城市叛乱、王国分裂、
+        // 王室氏族立/改/绝、神之所爱遇害……这些差分读口覆盖不到，或覆盖得不及时。
+        // db.DBGetter.getWorldLogMessages() 返回最近的 WorldLogMessage（倒序）：
+        //   asset_id / timestamp / special1-3 / unit_id / kingdom_id / x / y
+        // 用「水位线 + 已处理键」双保险去重；首轮把现有消息全部咽下（不倾倒旧提示）。
+        // 已由差分覆盖的 id（立国/亡国/建城/毁城/即位/宣战/停战/结盟/解盟/灾变）跳过，避免同一条记两遍。
+
+        static bool _wlInit;
+        static int _wlSeen = -1;
+        static HashSet<string> _wlDone = new HashSet<string>();
+        static float _wlLast = -999f;
+
+        static readonly HashSet<string> WlLiveIds = new HashSet<string>
+        {
+            "king_dead", "king_killed", "king_fled_city", "king_fled_capital", "king_left",
+            "log_city_revolted", "kingdom_shattered", "kingdom_fractured",
+            "kingdom_royal_clan_new", "kingdom_royal_clan_changed", "kingdom_royal_clan_dead",
+            "favorite_killed"
+        };
+
+        static void ResetWorldLogState()
+        {
+            _wlInit = false; _wlSeen = -1; _wlDone.Clear(); _wlLast = -999f;
+            _bookInit = false; _bookSig.Clear();
+            _armyInit = false; _armySig.Clear(); _armyCapPend.Clear();
+        }
+
+        internal static void DiffWorldLog()
+        {
+            if (!CfgBool("worldlog_live")) return;
+            float now = UnityEngine.Time.realtimeSinceStartup;
+            if (now - _wlLast < 4.5f) return;
+            _wlLast = now;
+            IList logs = GameBridge.GetWorldLogMessages();
+            if (logs == null) return;
+            int n = Math.Min(logs.Count, 400);
+
+            if (!_wlInit)
+            {
+                _wlInit = true;
+                _wlDone.Clear();
+                int maxTs0 = -1;
+                for (int i = 0; i < n; i++)
+                {
+                    object msg = null; try { msg = logs[i]; } catch { continue; }
+                    if (msg == null) continue;
+                    LogRow r = WorldLogRow(msg);
+                    if (r == null) continue;
+                    _wlDone.Add(WorldLogKey(r, msg));
+                    if (r.ts > maxTs0) maxTs0 = r.ts;
+                }
+                _wlSeen = maxTs0;
+                Debug.Log("[ChronicleClaw] WorldLog 基线 · " + n + " 条 · 水位 " + _wlSeen);
+                return;
+            }
+
+            List<LogRow> news = new List<LogRow>();
+            List<string> newKeys = new List<string>();
+            int maxTs = _wlSeen;
+            for (int i = 0; i < n; i++)
+            {
+                object msg = null; try { msg = logs[i]; } catch { continue; }
+                if (msg == null) continue;
+                LogRow r = WorldLogRow(msg);
+                if (r == null) continue;
+                if (r.ts > maxTs) maxTs = r.ts;
+                if (r.ts < _wlSeen - 1) continue;                  // 早于水位线：旧消息
+                string k = WorldLogKey(r, msg);
+                if (_wlDone.Contains(k)) continue;
+                _wlDone.Add(k);
+                if (!WlLiveIds.Contains(r.id)) continue;
+                RenderLog(r);
+                if (string.IsNullOrEmpty(r.body)) continue;
+                news.Add(r);
+            }
+            if (maxTs > _wlSeen) _wlSeen = maxTs;
+            if (news.Count == 0) return;
+            news.Sort(delegate (LogRow a, LogRow b) { return a.ts.CompareTo(b.ts); });
+            int added = 0;
+            for (int i = 0; i < news.Count; i++)
+            {
+                LogRow r = news[i];
+                bool dup = false;
+                for (int j = Math.Max(0, Entries.Count - 40); j < Entries.Count; j++)
+                {
+                    Entry e = Entries[j];
+                    if (e.year == r.year && e.text == r.body) { dup = true; break; }
+                }
+                if (dup) continue;
+                EmitEx(r.cat, r.id, r.body, true, r.year, r.month, "worldlog", r.tpl, r.eid, r.names, r.sp, r.x, r.y);
+                added++;
+            }
+            if (added > 0) Debug.Log("[ChronicleClaw] WorldLog 实时补录 " + added + " 条");
+            if (_wlDone.Count > 6000) _wlDone.Clear();   // 防止无限增长；水位线仍可挡住旧消息
+        }
+
+        static LogRow WorldLogRow(object msg)
+        {
+            try
+            {
+                LogRow r = new LogRow();
+                r.ts = GameBridge.LogInt(msg, "timestamp");
+                if (r.ts <= 0) return null;
+                r.year = r.ts / 60 + 1;
+                r.month = (r.ts % 60) / 5 + 1;
+                if (r.month < 1) r.month = 1;
+                if (r.month > 12) r.month = 12;
+                r.id = GameBridge.LogStr(msg, "asset_id");
+                if (string.IsNullOrEmpty(r.id)) return null;
+                r.s1 = GameBridge.LogStr(msg, "special1");
+                r.s2 = GameBridge.LogStr(msg, "special2");
+                r.s3 = GameBridge.LogStr(msg, "special3");
+                r.x = GameBridge.LogInt(msg, "x", -1);
+                r.y = GameBridge.LogInt(msg, "y", -1);
+                long kid = GameBridge.LogLong(msg, "kingdom_id", -1);
+                long uid = GameBridge.LogLong(msg, "unit_id", -1);
+                if (kid > 0) r.eid = "K:" + kid;
+                else if (uid > 0) r.eid = "U:" + uid;
+                r.names = Join3(r.s1, r.s2, r.s3);
+                r.sp = r.names;
+                return r;
+            }
+            catch { return null; }
+        }
+
+        static string WorldLogKey(LogRow r, object msg)
+        {
+            return r.ts + "|" + r.id + "|" + r.s1 + "|" + r.s2 + "|" + r.s3 + "|" +
+                   GameBridge.LogLong(msg, "unit_id", -1) + "|" + GameBridge.LogLong(msg, "kingdom_id", -1);
+        }
+
+        // ---------- 计划与阴谋（plots） ----------
+        // MapBox.plots 是 PlotManager（真列表在 .list）。
+        // PlotData: plot_type_id / id_initiator_{actor,city,kingdom} / id_target_{actor,city,kingdom,alliance,war} / progress_current。
+        // PlotAsset（AssetManager.plots_library）: progress_needed + 本地化名（「正在策划战争」等）。
+        // 记两件事：起意（plot_start）、事成/事败（plot_end）。进度不逐条写。
+
+        class PlotTrack
+        {
+            public string typeId = "", pname = "", initiator = "", target = "", eid = "", names = "";
+            public float progress, need = 1f, maxProgress;
+        }
+        static Dictionary<string, PlotTrack> _plots = new Dictionary<string, PlotTrack>();
+        static Dictionary<string, string> _plotAssetName = new Dictionary<string, string>();
+        static Dictionary<string, float> _plotAssetNeed = new Dictionary<string, float>();
+        static bool _plotAssetLoaded, _plotsInit;
+
+        static List<object> PlotAssetObjects()
+        {
+            try
+            {
+                object lib = GameBridge.StaticField("AssetManager", "plots_library");
+                if (lib == null)
+                {
+                    object am = GameBridge.StaticField("AssetManager", "_instance");
+                    if (am != null) lib = GameBridge.Get(am, "plots_library");
+                }
+                if (lib == null) return null;
+                object lst = GameBridge.Call(lib, "getList");
+                if (lst == null) lst = GameBridge.Get(lib, "list");
+                IEnumerable e = lst as IEnumerable;
+                if (e == null) return null;
+                List<object> xs = new List<object>();
+                foreach (object a in e) if (a != null) xs.Add(a);
+                return xs;
+            }
+            catch { return null; }
+        }
+
+        static void EnsurePlotAssets()
+        {
+            if (_plotAssetLoaded) return;
+            List<object> assets = PlotAssetObjects();
+            if (assets == null || assets.Count == 0) return;
+            Dictionary<string, string> nm = new Dictionary<string, string>();
+            Dictionary<string, float> nd = new Dictionary<string, float>();
+            for (int i = 0; i < assets.Count; i++)
+            {
+                object a = assets[i];
+                string id = GameBridge.AssetId(a);
+                if (string.IsNullOrEmpty(id)) continue;
+                string name = GameBridge.AssetName(a);
+                if (string.IsNullOrEmpty(name) || name == id)
+                {
+                    string loc = GameBridge.Str(a, "name", "");
+                    if (!string.IsNullOrEmpty(loc) && loc != id) name = loc;
+                }
+                nm[id] = string.IsNullOrEmpty(name) ? id : name;
+                float need = GameBridge.Float(a, "progress_needed", 1f);
+                if (need <= 0f) need = 1f;
+                nd[id] = need;
+            }
+            if (nm.Count == 0) return;
+            _plotAssetName = nm; _plotAssetNeed = nd; _plotAssetLoaded = true;
+        }
+
+        static void AppendEid(StringBuilder sb, string prefix, long id)
+        {
+            if (id < 0) return;
+            sb.Append('|').Append(prefix).Append(id);
+        }
+
+        static void DiffPlots()
+        {
+            IList list = GameBridge.GetList("plots");
+            if (list == null) return;
+            EnsurePlotAssets();
+
+            Dictionary<string, PlotTrack> now = new Dictionary<string, PlotTrack>();
+            int guard = 0;
+            for (int i = 0; i < list.Count && guard < 300; i++, guard++)
+            {
+                object p = null;
+                try { p = list[i]; } catch { }
+                if (p == null) continue;
+
+                string key = ObjId(p).ToString();
+                string type = GameBridge.DeepStr(p, "plot_type_id", "");
+
+                long ia = GameBridge.DeepLong(p, "id_initiator_actor", -1);
+                long ic = GameBridge.DeepLong(p, "id_initiator_city", -1);
+                long ik = GameBridge.DeepLong(p, "id_initiator_kingdom", -1);
+                long ta = GameBridge.DeepLong(p, "id_target_actor", -1);
+                long tc = GameBridge.DeepLong(p, "id_target_city", -1);
+                long tk = GameBridge.DeepLong(p, "id_target_kingdom", -1);
+                long tal = GameBridge.DeepLong(p, "id_target_alliance", -1);
+                long tw = GameBridge.DeepLong(p, "id_target_war", -1);
+
+                string init = ActorNameOf(ia);
+                if (init.Length == 0) init = CityNameOf(ic);
+                if (init.Length == 0) init = RealmNameOf(ik);
+                if (init.Length == 0) init = GameBridge.DeepStr(p, "founder_name", "");
+                if (init.Length == 0) init = "无名者";
+
+                string target = ActorNameOf(ta);
+                if (target.Length == 0) target = CityNameOf(tc);
+                if (target.Length == 0) target = RealmNameOf(tk);
+                if (target.Length == 0) target = AllianceNameOf(tal);
+                if (target.Length == 0) target = WarNameOf(tw);
+
+                string pname;
+                if (!_plotAssetName.TryGetValue(type, out pname) || string.IsNullOrEmpty(pname)) pname = type;
+                if (string.IsNullOrEmpty(pname)) pname = "密谋";
+                float need;
+                if (!_plotAssetNeed.TryGetValue(type, out need) || need <= 0f) need = 1f;
+                float prog = GameBridge.DeepFloat(p, "progress_current", 0f);
+
+                PlotTrack t;
+                if (!now.TryGetValue(key, out t))
+                {
+                    t = new PlotTrack();
+                    t.typeId = type; t.pname = pname; t.initiator = init; t.target = target;
+                    t.need = need; t.progress = prog; t.maxProgress = prog;
+                    StringBuilder eid = new StringBuilder("A:" + key);
+                    AppendEid(eid, "U:", ia); AppendEid(eid, "C:", ic); AppendEid(eid, "K:", ik);
+                    AppendEid(eid, "U:", ta); AppendEid(eid, "C:", tc); AppendEid(eid, "K:", tk);
+                    t.eid = eid.ToString();
+                    t.names = target.Length > 0 ? init + "|" + target : init;
+                    now[key] = t;
+                }
+                else
+                {
+                    t.progress = prog;
+                    if (prog > t.maxProgress) t.maxProgress = prog;
+                }
+            }
+
+            if (!_plotsInit) { _plotsInit = true; _plots = now; return; }   // 开局基线
+
+            foreach (KeyValuePair<string, PlotTrack> kv in now)
+            {
+                if (_plots.ContainsKey(kv.Key)) continue;
+                PlotTrack t = kv.Value;
+                string body = t.initiator + " 图谋「" + t.pname + "」" +
+                              (t.target.Length > 0 ? "，所图在 " + t.target : "") + "。";
+                EmitObj("plot", "plot_start", body, true, t.eid, t.names, null, "plot_start");
+            }
+            foreach (KeyValuePair<string, PlotTrack> kv in _plots)
+            {
+                if (now.ContainsKey(kv.Key)) continue;
+                PlotTrack t = kv.Value;
+                bool ok = t.maxProgress + 0.01f >= t.need;
+                string body = t.initiator + " 所谋「" + t.pname + "」" +
+                              (t.target.Length > 0 ? "，所图在 " + t.target + "，" : "") +
+                              (ok ? "事成。" : "事败。");
+                EmitObj("plot", "plot_end", body, true, t.eid, t.names, null, ok ? "plot_end_ok" : "plot_end_fail");
+            }
+            _plots = now;
         }
 
         // ---------- 灾变（核弹/天火这类走死亡分项计数器，日志不可达也能记） ----------
@@ -4221,6 +5764,9 @@ namespace ChronicleClaw
                     }
                     Debug.Log("[ChronicleClaw] dna 变更但年份连续（" + GameBridge.Year + "）· 续写同线 · dna=" + GameBridge.LifeDna);
                     _curDna = GameBridge.LifeDna;
+                    // 同一世界线里换了存档：旧世界的差分状态不能带进新载入的世界，
+                    // 否则六国十城全部宗教/文化/氏族会被当成「刚刚出现」再记一遍（神鉴编年里那串重复句子）。
+                    RebaselineAfterReload();
                 }
 
                 // 读档回退自证：第一条 Poll 把三个关键值写进日志，分支没触发时看这三者就知道为什么
@@ -4232,6 +5778,17 @@ namespace ChronicleClaw
                 }
 
                 _lastMonth = GameBridge.Month;
+
+                // 启动静默期（见 Init）：期内不差分，期满重做基线（此时列表应已装配完）
+                if (_settleUntil > 0f)
+                {
+                    if (UnityEngine.Time.realtimeSinceStartup < _settleUntil) { _diffTimer = 0f; return; }
+                    _settleUntil = -1f;
+                    RebaselineAfterReload();
+                    Debug.Log("[ChronicleClaw] 启动静默期结束 · 重做基线 · 王 " + _king.Count + " · 城 " + _city.Count +
+                              " · 单位表 " + (GameBridge.GetUnitList() == null ? -1 : GameBridge.GetUnitList().Count));
+                    return;
+                }
 
                 // 纪元更替：换卷，并在新卷开头记一句
                 string era = GameBridge.EraId();
@@ -4278,7 +5835,12 @@ namespace ChronicleClaw
 
                     DiffFavorites();
                     DiffWars();
+                    DiffAlliances();
+                    DiffArmies();
+                    DiffBooks();
+                    DiffWorldLog();
                     DiffGroups();
+                    DiffPlots();
                     DiffKingdomEdits();
                     CountGroupMembers();
                     int every = Math.Max(1, CfgInt("unit_scan_interval") / 2);
@@ -4446,11 +6008,11 @@ namespace ChronicleClaw
                                 string span = "在位 " + (GameBridge.Year - since).ToString("N0") + " 年";
                                 // 旧王的名字快照有时取不到（退位/死亡那轮对象已换），别写成「X王  在位 26 年」
                                 body = string.IsNullOrEmpty(ok)
-                                     ? nn + "王 易主，前任" + span + "，" + nk + " 继位。"
-                                     : nn + "王 " + ok + " " + span + "，" + nk + " 继位。";
+                                     ? nn + " 王 易主，前任" + span + "，" + nk + " 继位。"
+                                     : nn + " 王 " + ok + " " + span + "，" + nk + " 继位。";
                             }
                             else
-                                body = nn + "王 " + nk + " 即位。";
+                                body = nn + " 王 " + nk + " 即位。";
                             _kingSince[kv.Key] = GameBridge.Year;
                             object ko = null;
                             if (objs.TryGetValue(kv.Key, out ko)) ko = GameBridge.Get(ko, "king");
@@ -4549,6 +6111,7 @@ namespace ChronicleClaw
                             Registry.GroupName("language", langId),
                             capName, motto, kings,
                             rx, ry);
+                        TouchKingdomExtra(o, kv.Key);
                         // 收录门槛之三：曾任国教 / 王室氏族 / 官方文化 / 官方语言。
                         // 群体的 id 在国亡之后就读不到了，只能趁它还在位时把话记下。
                         Registry.MarkOfficial("clan", clanId.ToString(), row.name);
@@ -4601,6 +6164,7 @@ namespace ChronicleClaw
                             Registry.GroupName("culture", GameBridge.DeepInt(o, "id_culture", -1)),
                             Registry.GroupName("language", GameBridge.DeepInt(o, "id_language", -1)),
                             hasPos ? cx : -1, hasPos ? cy : -1);
+                        TouchCityExtra(o, kv.Key);
                     }
                     CityRows.Add(cr);
                     if (!needDump && n == "(无名)")
@@ -4672,6 +6236,7 @@ namespace ChronicleClaw
 
         static void YearEntry()
         {
+            FlushSpeciesDeaths();   // 物种死亡按年合写（螃蟹这类不再每轮刷屏）
             MaybeSnapshot(GameBridge.Year);
             if (GameBridge.Year / 1000 != _millennium) RebuildMillenniumIndex();
             // 去年挂起的改名到今年才落条（定稿 §7 延迟确认）
@@ -4682,6 +6247,7 @@ namespace ChronicleClaw
                             kv.Value.eid, kv.Value.names, kv.Value.focus, "renamed");
                 _pendingRenames.Clear();
             }
+            FlushExpiredArmyCapWaves();   // 易将潮落定（平时：连续几年不再易将；战时：等战歇）→ 一潮落一条
             List<string> parts = new List<string>();
             AddDelta(parts, "kingdomsCreated", "立国");
             AddDelta(parts, "kingdomsDestroyed", "灭国");
@@ -4793,8 +6359,14 @@ namespace ChronicleClaw
             List<Entry> hit;
             if (_ofCache.TryGetValue(id, out hit)) return hit;
             List<Entry> r = new List<Entry>();
+            HashSet<string> seen = new HashSet<string>();   // 同一条目只列一次（防多线合并后的重影）
             for (int i = 0; i < Entries.Count; i++)
-                if (EidHas(Entries[i].eid, id)) r.Add(Entries[i]);
+                if (EidHas(Entries[i].eid, id))
+                {
+                    string k = Entries[i].year + "\u0001" + Entries[i].id + "\u0001" + Entries[i].text;
+                    if (!seen.Add(k)) continue;
+                    r.Add(Entries[i]);
+                }
             _ofCache[id] = r;
             return r;
         }
@@ -4934,11 +6506,34 @@ namespace ChronicleClaw
                 }
             }
 
+            // ---- 第一遍半：统计每个 U:id 在世界史里出现过几次（扩招「屡见于史」的人物用） ----
+            Dictionary<string, int> uidCount = new Dictionary<string, int>();
+            Dictionary<string, int> uidFirst = new Dictionary<string, int>();
+            Dictionary<string, int> uidLast = new Dictionary<string, int>();
+            for (int i = 0; i < es.Count; i++)
+            {
+                string[] eps = string.IsNullOrEmpty(es[i].eid) ? null : es[i].eid.Split('|');
+                if (eps == null) continue;
+                for (int j = 0; j < eps.Length; j++)
+                {
+                    if (!eps[j].StartsWith("U:", StringComparison.Ordinal)) continue;
+                    string u = eps[j].Substring(2);
+                    if (u.Length == 0) continue;
+                    int c; uidCount.TryGetValue(u, out c); uidCount[u] = c + 1;
+                    int fy;
+                    if (es[i].year >= 0 && (!uidFirst.TryGetValue(u, out fy) || es[i].year < fy)) uidFirst[u] = es[i].year;
+                    int ly;
+                    if (es[i].year >= 0 && (!uidLast.TryGetValue(u, out ly) || es[i].year > ly)) uidLast[u] = es[i].year;
+                }
+            }
+
             // ---- 第二遍：全部事件按 eid（无 eid 按名字）合并 ----
-            int needTenure = CfgInt("notable_tenure");
+            int needTenurePct = CfgInt("notable_tenure");
+            if (needTenurePct <= 0) needTenurePct = 40;
             int needKills = CfgInt("notable_kills");
             int needLevel = CfgInt("notable_level");
-            if (needTenure <= 0) needTenure = 20;
+            if (needKills <= 0) needKills = 50;
+            if (needLevel <= 0) needLevel = 10;
 
             for (int i = 0; i < es.Count; i++)
             {
@@ -4999,20 +6594,93 @@ namespace ChronicleClaw
                 if (isMiracle) b.miracle = true;
             }
 
-            // ---- 第三遍：按门槛收人（神迹无条件；王按在位/击杀/等级，末王必立） ----
+            // 活档案全体取样：收不收由第三遍的栏目规则决定（国王看「在位占本族寿命比例」，
+            // 其余按「有趣的生物」指标入各专栏），这里不再预先扩招。
+            foreach (Registry.Row ar in Registry.AllOfKind(Registry.KindActor))
+            {
+                if (ar.id.Length <= 2 || !ar.id.StartsWith("U:", StringComparison.Ordinal)) continue;
+                string uid0 = ar.id.Substring(2);
+                string key0 = "U:" + uid0;
+                if (byKey.ContainsKey(key0)) continue;
+                string nm0 = ar.name ?? "";
+                if (nm0.Length == 0) continue;
+                string role0 = ar.Get("role");
+                int cnt0; uidCount.TryGetValue(uid0, out cnt0);
+                BioRow b0 = new BioRow();
+                b0.name = nm0;
+                b0.title = role0 == "国王" ? "王" : role0 == "城主" ? "城主" : role0 == "军团长" ? "军团长" : "生灵";
+                b0.reason = role0 == "城主" ? "城主" : role0 == "国王" ? "旧主" : role0 == "军团长" ? "军团长" : cnt0 >= 3 ? "屡见于史" : "";
+                b0.role = role0 == "国王" ? "国王" : role0;
+                int f0 = -1, l0 = -1;
+                uidFirst.TryGetValue(uid0, out f0); uidLast.TryGetValue(uid0, out l0);
+                b0.first = f0 >= 0 ? f0 : ar.first;
+                b0.last = l0 >= 0 ? l0 : (ar.last >= 0 ? ar.last : b0.first);
+                if (ar.state == Registry.StateDead && ar.death >= 0) b0.death = ar.death;
+                bool isLast0;
+                if (lastKingOf.TryGetValue(key0, out isLast0)) b0.lastKing = isLast0;
+                int reign0;
+                if (reignOf.TryGetValue(key0, out reign0)) b0.reign = reign0;
+                byKey[key0] = b0;
+            }
             foreach (KeyValuePair<string, BioRow> kv in byKey)
             {
-                BioRow b = kv.Value;
-                bool pass = b.miracle || b.lastKing;
-                if (!pass)
+                if (!kv.Key.StartsWith("U:", StringComparison.Ordinal)) continue;
+                FillBioFromRegistry(kv.Value, kv.Key.Substring(2));
+            }
+
+            // ---- 第三遍：按栏目收人 ----
+            // 国王：在位 >= 本族寿命的 notable_tenure%（默认 40%），或亡国之君 / 受神眷 / 达击杀等级门槛。
+            // 其余：城主·军团长→「领袖」；受神眷→「神眷」；击杀达标→「勇士」；
+            // 再按原版「有趣的生物」指标各取前 12 名：强者(等级)/长寿(寿数)/富豪(钱财)/多子(子女)/名望(声望)。
+            List<BioRow> all = new List<BioRow>(byKey.Values);
+            List<BioRow> pool = new List<BioRow>();
+            for (int i = 0; i < all.Count; i++)
+            {
+                BioRow b = all[i];
+                bool isKing = b.title == "王" || b.role == "国王";
+                if (isKing)
                 {
-                    // 在位年数只对君主有意义；击杀/等级对任何上过史的人都适用
-                    // （此前只有王参与筛选，非王的名人即便达标也进不来）。
-                    if (b.title == "王" && b.tenure >= needTenure) pass = true;
-                    else if (b.kills >= 0 && b.kills >= needKills) pass = true;
-                    else if (b.level >= 0 && b.level >= needLevel) pass = true;
+                    int life = b.life > 0 ? b.life : 60;
+                    int needReign = Math.Max(1, (int)Math.Round(life * needTenurePct / 100.0));
+                    if (b.lastKing || b.miracle || b.tenure >= needReign ||
+                        (b.kills >= 0 && b.kills >= needKills) || (b.level >= 0 && b.level >= needLevel))
+                    {
+                        b.cats.Add("king");
+                        if (b.reason.Length == 0) b.reason = "在位 " + b.tenure.ToString("N0") + " 年";
+                    }
+                    continue;
                 }
-                if (pass) Bios.Add(b);
+                if (b.role == "城主" || b.role == "军团长") { b.cats.Add("leader"); if (b.reason.Length == 0) b.reason = b.role; }
+                if (b.miracle) { b.cats.Add("miracle"); if (b.reason.Length == 0) b.reason = "受神眷顾"; }
+                if (b.kills >= 0 && b.kills >= needKills) { b.cats.Add("warrior"); if (b.reason.Length == 0) b.reason = "击杀 " + b.kills; }
+                if (b.life > 0 && b.age >= 0 && b.age * 4 >= b.life * 3) { b.cats.Add("longevity"); if (b.reason.Length == 0) b.reason = "寿逾本族之七成"; }
+                pool.Add(b);
+            }
+            TopBioCat(pool, "strong", 12, 5, delegate (BioRow b) { return b.level; });
+            TopBioCat(pool, "wealthy", 12, 1, delegate (BioRow b) { return b.money; });
+            TopBioCat(pool, "fertile", 12, 2, delegate (BioRow b) { return b.children; });
+            TopBioCat(pool, "renowned", 12, 1, delegate (BioRow b) { return b.renown; });
+
+            string[] prio = { "king", "leader", "miracle", "warrior", "strong", "longevity", "wealthy", "fertile", "renowned" };
+            for (int i = 0; i < all.Count; i++)
+            {
+                BioRow b = all[i];
+                if (b.cats.Count == 0) continue;
+                // 按固定优先级重排栏目，首位作主栏目（卡片抬头用）
+                List<string> ordered = new List<string>();
+                for (int p = 0; p < prio.Length; p++)
+                    if (b.cats.Contains(prio[p])) ordered.Add(prio[p]);
+                b.cats.Clear();
+                b.cats.AddRange(ordered);
+                string pc = b.cats[0];
+                if (pc != "king")
+                {
+                    string t = CatName(pc) == "名望" ? "名士" : CatName(pc);
+                    if (pc == "leader" && (b.role == "城主" || b.role == "军团长")) t = b.role;
+                    b.title = t;
+                    if (b.reason.Length == 0) b.reason = CatName(pc);
+                }
+                Bios.Add(b);
             }
             Bios.Sort(delegate (BioRow a, BioRow b)
             {
@@ -5020,6 +6688,106 @@ namespace ChronicleClaw
                 return string.Compare(a.name, b.name, StringComparison.Ordinal);
             });
             if (Artifacts.Count > 2000) Artifacts.RemoveRange(0, Artifacts.Count - 2000);
+        }
+
+        // 按某一指标取前 N 名入栏目（原版「有趣的生物」的榜单做法：天然限量，不靠拍脑袋阈值）
+        static void TopBioCat(List<BioRow> pool, string cat, int top, int minVal, Func<BioRow, int> pick)
+        {
+            List<BioRow> cand = new List<BioRow>();
+            for (int i = 0; i < pool.Count; i++)
+                if (!pool[i].cats.Contains(cat) && pick(pool[i]) >= minVal) cand.Add(pool[i]);
+            if (cand.Count == 0) return;
+            cand.Sort(delegate (BioRow a, BioRow b) { return pick(b).CompareTo(pick(a)); });
+            int n = Math.Min(top, cand.Count);
+            for (int i = 0; i < n; i++)
+            {
+                BioRow b = cand[i];
+                b.cats.Add(cat);
+                if (b.reason.Length == 0) b.reason = CatName(cat) + " " + pick(b).ToString("N0");
+            }
+        }
+
+        /// <summary>把活档案里的人物资料（年龄/性别/族类/籍贯/氏族/信仰/特质/名望/语录/卒因）填进列传。</summary>
+        static void FillBioFromRegistry(BioRow b, string uid)
+        {
+            if (b == null || string.IsNullOrEmpty(uid)) return;
+            Registry.Row ar = Registry.Find("U:" + uid);
+            if (ar != null)
+            {
+                int k = ar.Num("kills", -1); if (k >= 0) b.kills = k;
+                int lv = ar.Num("level", -1); if (lv >= 0) b.level = lv;
+                int ag = ar.Num("age", -1); if (ag >= 0) b.age = ag;
+                int da = ar.Num("deathage", -1); if (da >= 0) b.age = da;
+                int ren = ar.Num("renown", -1); if (ren >= 0) b.renown = ren;
+                int hap = ar.Num("happy", -1); if (hap >= 0) b.happiness = hap;
+                int lf = ar.Num("life", -1); if (lf > 0) b.life = lf;
+                int ch = ar.Num("children", -1); if (ch >= 0) b.children = ch;
+                int mo = ar.Num("money", -1); if (mo >= 0) b.money = mo;
+                string v;
+                if ((v = ar.Get("role")).Length > 0) b.role = v;
+                if ((v = ar.Get("sp")).Length > 0) b.species = v;
+                if ((v = ar.Get("sex")).Length > 0) b.sex = v;
+                if ((v = ar.Get("kingdom")).Length > 0) b.kingdom = v;
+                if ((v = ar.Get("city")).Length > 0) b.city = v;
+                if ((v = ar.Get("clan")).Length > 0) b.clan = v;
+                if ((v = ar.Get("religion")).Length > 0) b.religion = v;
+                if ((v = ar.Get("culture")).Length > 0) b.culture = v;
+                if ((v = ar.Get("language")).Length > 0) b.language = v;
+                if ((v = ar.Get("traits")).Length > 0) b.traits = v;
+                if ((v = ar.Get("quote")).Length > 0) b.quote = v;
+                if ((v = ar.Get("cause")).Length > 0) b.cause = v;
+                if (ar.state == Registry.StateDead && ar.death >= 0 && b.death < 0) b.death = ar.death;
+            }
+            if (b.title == "王") b.role = "国王";
+            else if (b.role.Length == 0) b.role = b.title;
+            if (b.death >= 0 && b.age >= 0) b.birthApprox = b.death - b.age;
+            else if (b.age >= 0 && GameBridge.Year >= 0) b.birthApprox = GameBridge.Year - b.age;
+            b.summary = BuildBioSummary(b);
+        }
+
+        /// <summary>小传：用现成数据拼成一段可读的话（不虚构事实，不确定的写「约」）。</summary>
+        static string BuildBioSummary(BioRow b)
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.Append(b.name);
+            string idt = "";
+            if (!string.IsNullOrEmpty(b.role)) idt += b.role;
+            if (!string.IsNullOrEmpty(b.species)) idt += (idt.Length > 0 ? "，" : "") + b.species;
+            if (!string.IsNullOrEmpty(b.sex)) idt += (idt.Length > 0 ? "，" : "") + b.sex + "性";
+            if (idt.Length > 0) sb.Append("，").Append(idt);
+            sb.Append("。");
+            if (b.birthApprox >= 0) sb.Append("约生于第 ").Append(b.birthApprox.ToString("N0")).Append(" 年。");
+
+            string place = "";
+            if (!string.IsNullOrEmpty(b.kingdom)) place += b.kingdom + "国";
+            if (!string.IsNullOrEmpty(b.city)) place += (place.Length > 0 ? " " : "") + b.city + "城";
+            if (place.Length > 0) sb.Append("籍隶 ").Append(place);
+            if (!string.IsNullOrEmpty(b.clan)) sb.Append(place.Length > 0 ? "，" : "籍隶 ").Append("出 ").Append(b.clan).Append(" 氏");
+            if (place.Length > 0 || !string.IsNullOrEmpty(b.clan)) sb.Append("。");
+
+            if (b.role == "国王")
+            {
+                if (b.reign >= 0) sb.Append("在位约 ").Append(b.reign.ToString("N0")).Append(" 年");
+                else sb.Append("曾为一国之主");
+                if (b.life > 0) sb.Append("（本族寿约 ").Append(b.life.ToString("N0")).Append(" 岁）");
+                if (b.lastKing) sb.Append("，为亡国之君");
+                sb.Append("。");
+            }
+            else if (b.role == "城主" || b.role == "军团长") sb.Append("尝领" + (b.role == "城主" ? "一城" : "一军") + "。");
+            if (b.kills > 0) sb.Append("平生击杀 ").Append(b.kills.ToString("N0")).Append(" 人。");
+            if (b.renown > 0) sb.Append("名望 ").Append(b.renown.ToString("N0")).Append("。");
+            if (b.children > 0) sb.Append("育有子女 ").Append(b.children.ToString("N0")).Append(" 人。");
+            if (!string.IsNullOrEmpty(b.traits)) sb.Append("性情：").Append(b.traits).Append("。");
+            if (!string.IsNullOrEmpty(b.quote)) sb.Append("尝言：").Append(b.quote);
+            if (b.dead)
+            {
+                sb.Append("卒于第 ").Append(b.death.ToString("N0")).Append(" 年");
+                if (b.age >= 0) sb.Append("，享年约 ").Append(b.age.ToString("N0")).Append(" 岁");
+                if (!string.IsNullOrEmpty(b.cause)) sb.Append("（").Append(b.cause).Append("）");
+                sb.Append("。");
+            }
+            else sb.Append("今尚在世。");
+            return sb.ToString();
         }
 
         static void AddArtifact(string name, string body, int year)
@@ -5048,31 +6816,48 @@ namespace ChronicleClaw
         }
 
         // ---------- 风味层采样（密度 + 分类上限 + 占比上限） ----------
+        // 只采样**环境噪声**（物种现身/绝迹、掉落物、寻常居民的社会归属自然变动）。
+        // 玩家亲手做的事——神之编辑（特质/装备/心志/社会关系）、最爱/附身/跟随/赐名、
+        // 战争外交（联盟入退）——不是「风味」，一律必录，不进采样。
+        // 2026-12-20 修：此前 trait_*/equip_*/mind_*/follow_start/name_given + 任意 *_join/_change/_leave
+        // 全被扫进采样，新卷里前几条被占比/分类门槛挡掉 →「改装备不显示历史」「跟随不入史」。
         static int _flavorInChapter, _totalInChapter;
         static readonly Dictionary<string, int> _flavorByCat = new Dictionary<string, int>();
         static readonly HashSet<string> FlavorIds = new HashSet<string>
         {
-            "species_first", "species_death", "name_given", "follow_start",
-            "trait_add", "trait_remove", "equip_add", "equip_remove", "equip_change",
-            "mind_on", "mind_off", "drop_first"
+            "species_first", "species_death", "drop_first"
         };
 
         static bool IsFlavor(string cat, string id)
         {
             if (FlavorIds.Contains(id)) return true;
+            // 社会归属的自然变动（皈依/改宗/改从/入氏族…）：仅限这五个前缀 + 三个后缀。
+            // 不能用「任意 _change」兜底——equip_change / blood_change / alliance_change 都被误伤过。
+            bool soc = id.StartsWith("relig_", StringComparison.Ordinal) ||
+                       id.StartsWith("cult_", StringComparison.Ordinal) ||
+                       id.StartsWith("lang_", StringComparison.Ordinal) ||
+                       id.StartsWith("clan_", StringComparison.Ordinal) ||
+                       id.StartsWith("family_", StringComparison.Ordinal);
+            if (!soc) return false;
             return id.EndsWith("_join", StringComparison.Ordinal) ||
                    id.EndsWith("_change", StringComparison.Ordinal) ||
                    id.EndsWith("_leave", StringComparison.Ordinal);
         }
 
+        static void ResetFlavorCounters()
+        {
+            _flavorInChapter = 0;
+            _totalInChapter = 0;
+            _flavorByCat.Clear();
+        }
+
         static bool ShouldSampleFlavor(string cat, string id, string src)
         {
-            if (src == "backfill" || src == "derive") return true;
+            if (src == "backfill" || src == "derive" || src == "worldlog") return true;
             if (!IsFlavor(cat, id)) return true;   // 骨架与血肉层不采样
             string density = CfgText("flavor_density");
             if (density == "关") return false;
             if (id == "species_death" && !CfgBool("flavor_extinctions")) return false;
-            if ((id == "trait_add" || id == "mind_on" || id == "name_given") && !CfgBool("flavor_feats")) return false;
             int ratio = Math.Max(1, CfgInt("flavor_ratio_cap"));
             if (_totalInChapter > 0 && _flavorInChapter * 100 / _totalInChapter >= ratio) return false;
             int per = density == "低" ? 5 : density == "中" ? 15 : 30;
@@ -5098,9 +6883,11 @@ namespace ChronicleClaw
         /// 结构化字段（eid/name/sp/src/tpl/rev/x/y）都写进 jsonl；旧条目读不到时留空，
         /// 不影响正文——兼容优先，绝不回改旧文件。
         /// </summary>
+        /// <param name="core">true = 玩家亲手触发（神之编辑等），不走风味采样、必录。</param>
         static void EmitEx(string cat, string id, string body, bool withDate,
                            int y, int m, string src, string tpl,
-                           string eid, string names, string spRaw, int px, int py)
+                           string eid, string names, string spRaw, int px, int py,
+                           bool core = false)
         {
             // 记录类别开关：只挡实时采集；补录与缺卷说明永远照写（不丢的承诺优先）。
             if (src == "poll" || src == "hook" || string.IsNullOrEmpty(src))
@@ -5108,7 +6895,7 @@ namespace ChronicleClaw
                 string ck = CatKeyOf(cat);
                 if (ck.Length > 0 && !CatEnabled(ck)) return;
                 if (cat == "power" && CfgText("power_mode") == "关") return;
-                if (!ShouldSampleFlavor(cat, id, src)) return;
+                if (!core && !ShouldSampleFlavor(cat, id, src)) return;
             }
             string text = withDate ? MonthText(y, m) + body : body;
             Seq++;
@@ -5176,7 +6963,7 @@ namespace ChronicleClaw
 
         /// <summary>带实体身份/坐标的 Emit：坐标能取到就带上，取不到保持 -1（跳地图功能自然降级）。</summary>
         static void EmitObj(string cat, string id, string body, bool withDate,
-                            string eid, string names, object focus, string tpl)
+                            string eid, string names, object focus, string tpl, bool core = false)
         {
             int px = -1, py = -1;
             PosOf(focus, out px, out py);
@@ -5204,16 +6991,16 @@ namespace ChronicleClaw
             }
 
             EmitEx(cat, id, body, withDate, GameBridge.Year, GameBridge.Month,
-                   "poll", tpl ?? "", eid ?? "", names ?? "", "", px, py);
+                   "poll", tpl ?? "", eid ?? "", names ?? "", "", px, py, core);
         }
 
         static readonly HashSet<string> _knownUids = new HashSet<string>();
 
         /// <summary>单位事件的统一入口：id 用 Actor 的真 id，名字用已解析的显示名。</summary>
-        static void EmitUnit(string cat, string id, string body, object u, string tpl)
+        static void EmitUnit(string cat, string id, string body, object u, string tpl, bool core = false)
         {
             string uid = u == null ? "" : "U:" + ActorKey(u);
-            EmitObj(cat, id, body, true, uid, ActorMetaName(u), u, tpl);
+            EmitObj(cat, id, body, true, uid, ActorMetaName(u), u, tpl, core);
         }
 
         /// <summary>王国没有自己的 x/y，借首都城市对象定位；取不到就返回原对象（坐标留空）。</summary>
