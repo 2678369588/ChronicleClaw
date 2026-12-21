@@ -31,7 +31,7 @@
 | `ChronicleClaws/ui.json` | 窗口位置与大小 |
 | `ChronicleClaws/_exports/` | 导出的 md / txt / jsonl |
 | `ChronicleClaws/_archive/`、`_discarded/` | 归档与软删除的卷 |
-| `ChronicleClaws/_selfcheck.txt`、`_夜晚自检.md` | 自检结果 |
+| `ChronicleClaws/_自检报告.md` | 自检结果（进入世界 8 秒后自动写一次；设置页点「自检」也会重写并弹窗显示） |
 
 ## 注意
 

@@ -1016,21 +1016,6 @@ namespace ChronicleClaw
             if (!Notes.Contains(s)) Notes.Add(s);
         }
 
-        internal static string Diagnostics()
-        {
-            StringBuilder sb = new StringBuilder();
-            object box = MapBox();
-            sb.Append("MapBox=").Append(box == null ? "无" : box.GetType().Name);
-            string[] names = { "kingdoms", "cities", "wars" };
-            string[] elems = { "Kingdom", "City", "War" };
-            for (int i = 0; i < names.Length; i++)
-            {
-                IList l = GetList(names[i], elems[i]);
-                sb.Append(" · ").Append(names[i]).Append("=").Append(l == null ? "取不到" : l.Count.ToString());
-            }
-            return sb.ToString();
-        }
-
         internal static int StatInt(string field, int fallback = 0)
         {
             return _stats == null ? fallback : Int(_stats, field, fallback);
@@ -1286,31 +1271,6 @@ namespace ChronicleClaw
             object v = Deep(o, member);
             if (v == null) return fb;
             try { return Convert.ToInt64(v); } catch { return fb; }
-        }
-
-        internal static string SelfCheckReport()
-        {
-            System.Text.StringBuilder sb = new System.Text.StringBuilder();
-            sb.AppendLine("ChronicleClaw 自检 · " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
-            sb.AppendLine("就绪: " + Ready);
-            if (!string.IsNullOrEmpty(Error)) sb.AppendLine("错误: " + Error);
-            sb.AppendLine("世界名: " + (string.IsNullOrEmpty(WorldName) ? "(未知)" : WorldName));
-            sb.AppendLine("life_dna: " + (string.IsNullOrEmpty(LifeDna) ? "(未知)" : LifeDna));
-            sb.AppendLine("年份: " + Year + " / 月: " + Month);
-            sb.AppendLine("日志条数: " + LogCount);
-            sb.AppendLine("日志容器: " + (string.IsNullOrEmpty(_logOwnerName) ? "未找到" : _logOwnerName));
-            sb.AppendLine("MapStats: " + (_stats == null ? "未取得" : _stats.GetType().Name));
-            for (int i = 0; i < Notes.Count; i++) sb.AppendLine("备注: " + Notes[i]);
-            object sample = GetLogAt(LogCount > 0 ? LogCount - 1 : 0);
-            if (sample != null)
-            {
-                sb.AppendLine("末条样本: asset_id=" + Str(sample, "asset_id") +
-                              " s1=" + Str(sample, "special1") +
-                              " s2=" + Str(sample, "special2") +
-                              " s3=" + Str(sample, "special3") +
-                              " x=" + Str(sample, "x") + " y=" + Str(sample, "y"));
-            }
-            return sb.ToString();
         }
     }
 }

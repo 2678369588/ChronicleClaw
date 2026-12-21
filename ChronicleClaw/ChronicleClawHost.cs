@@ -10,7 +10,7 @@ namespace ChronicleClaw
 {
     /// <summary>
     /// 宿主：常驻对象，负责轮询、左侧入口按钮与书页界面。
-    /// 界面三栏：世界史（按卷/年）、神鉴（王国/城市/名录）、设置。
+    /// 界面四栏：世界史（按卷/年）、神鉴（王国/城市/群体/人物）、谋 战（计划与阴谋/战争专题）、设置。
     /// 按钮与面板可拖动，位置存 ChronicleClaws\ui.json。
     /// </summary>
     internal class ChronicleClawHost : MonoBehaviour
@@ -26,18 +26,26 @@ namespace ChronicleClaw
         // ---- 观感：底色纹理与面板样式（IMGUI 只有自绘才好看） ----
         // 1×1 纯色纹理做底，border=0，Unity 会直接拉伸填满；不用外部素材，避免路径依赖。
         Texture2D _texOn, _texOff, _texHover, _texCard, _texCardOn, _texSubOn, _texSep, _texPanel, _texDim;
+        Texture2D _texClawOff, _texClawOffHi, _texClawOn, _texClawOnHi, _texClawMedal;   // 入口按钮专用底 + 铜印徽章（2026-12-22 美化）
         GUIStyle _navOn, _navOff, _subOn, _subOff, _chip, _card, _cardDim, _sep, _h2, _meta, _kvKey, _kvVal, _title, _field;
-        GUIStyle _setBtn, _toggle, _clawText, _langBtn, _closeBtn;
+        GUIStyle _setBtn, _toggle, _clawText, _langBtn, _closeBtn, _scLine;
         Texture2D _crab;               // 执笔蟹（Mods/ChronicleClaw/crab.png），缺失就退回 icon.png
         Texture2D _crabSmall;          // 小尺寸剪影版（crab_small.png）
         int _fs = 14;                  // 当前字号（EnsureStyles 每帧刷新，行高都按它算）
 
-        int _tab;              // 0 世界史 1 神鉴 2 设置
+        int _tab;              // 0 世界史 1 神鉴 2 谋战 3 设置（2026-12-22 谋战升为顶层页签）
         int _century = -1;     // -1 全部
         int _cfgGroup = 0;     // 设置页左分类
         int _gaze = 0;         // 0 王国 1 城市 2 群体 3 人物
         int _gsub = 0;         // 群体的子标签：氏族/宗教/文化/语言/军队/联盟
         bool _gsubOpen = true; // 群体子标签是否展开（点「群 体」可收起）
+        int _wuTab;            // 「谋 战」子栏：0 计划与阴谋 1 战争（2026-12-21 加）
+        string _wuSel = "";    // 「谋 战」选中的记录签名（"" = 看列表）
+        int _wuCat;            // 阴谋类别（2026-12-22 加）：0 全部 1 权谋 2 法术 3 文事 4 其他
+        int _wuEnd;            // 阴谋结局：0 全部 1 事成 2 事败 3 未竟
+        int _wuWSt;            // 战争状态：0 全部 1 已和 2 未和 3 失载（和议在册、开战失载）
+        int _wuWKind;          // 战争对象：0 全部 1 两国之战 2 世间之战
+        int _wuCentury = -1;   // 谋战左栏百年：-1 全部，其余为百年起点（0 / 100 / …，2026-12-22 加）
         string _bioCat = "";   // 人物志栏目："" 全部 / king / leader / warrior / strong / longevity / wealthy / fertile / renowned / miracle
         bool _cfgResetArm;     // 「恢复初始设置」二次确认中（防误点清空配置）
 
@@ -49,6 +57,14 @@ namespace ChronicleClaw
         int _dlgSlot = -1;
         string _dlgInput = "";
         string _dlgMsg = "";
+        // ---- 自检结果小窗（2026-12-21：设置页「自检」按钮弹出，内容来自 SelfTest.Last） ----
+        bool _showSelfCheck;
+        Rect _selfCheckRect = new Rect(-1f, -1f, 640f, 560f);
+        Vector2 _selfCheckScroll;
+        bool _scRerun;          // 「再检一次」：推迟到下一帧 Update 执行（同帧改布局会错位）
+        bool _diagSelfCheck;    // 诊断：世界载入后自动跑一次自检并弹窗（无人值守截图用）
+        bool _diagSelfDone;
+        float _diagSelfAt;
 
         int _filter = -1;      // -1 全部 0 存续 1 已亡
         string _sel = "";      // 神鉴里选中的条目 id（打开「志」）
@@ -63,6 +79,14 @@ namespace ChronicleClaw
         string _diagBioCat = "";   // 诊断：人物栏目
         int _diagTabIdx = -1;  // 诊断：进哪一页（-1 不指定）
         int _diagFont;         // 诊断：覆盖字号（0 不覆盖）
+        int _diagWuTab = -1;   // 诊断：谋战子栏（-1 不指定）
+        int _diagWuCat = -1;   // 诊断：阴谋类别 / 结局 / 战争状态 / 对象（-1 不指定）
+        int _diagWuEnd = -1;
+        int _diagWuSt = -1;
+        int _diagWuKind = -1;
+        int _diagWuCen = -1;   // 诊断：谋战百年筛选（-1 不指定）
+        bool _diagWuOpen;      // 诊断：谋战自动打开第一条
+        bool _diagWuDone;
         bool _diagList;        // 诊断：只列目录、不自动打开条目
         static readonly string[] GazeGroupNames = { "氏 族", "宗 教", "文 化", "语 言", "军 队", "联 盟" };
         static readonly string[] GazeGroupKinds = { "clan", "religion", "culture", "language", "army", "alliance" };
@@ -70,7 +94,7 @@ namespace ChronicleClaw
         string _bioStamp = "";
         int _bioVer = -1;      // 实时刷新：上次建人物志时的档案版本
         float _bioBuildAt;     // 上次建人物志的时刻
-        Vector2 _scrollBody, _scrollLeft;
+        Vector2 _scrollBody, _scrollLeft, _wuScrollCen;
 
         // ---- 检索 / 跳地图 ----
         string _search = "";
@@ -176,6 +200,27 @@ namespace ChronicleClaw
                 }
                 catch { }
 
+                // 自检小窗的「再检一次」：推迟到本帧 Update 执行（避免点击当帧改动 ScrollView 布局）
+                if (_scRerun)
+                {
+                    _scRerun = false;
+                    ReCheck();
+                }
+
+                // 诊断：_diag.on 里写 selfcheck → 世界就绪 8 秒后自动按一次「自检」并弹窗（无人值守截图用）
+                if (_diagSelfCheck && !_diagSelfDone && _diagTab)
+                {
+                    if (string.IsNullOrEmpty(Chronicler.LineDir) || GameBridge.Year < 0) _diagSelfAt = 0f;
+                    else if (_diagSelfAt <= 0f) _diagSelfAt = Time.unscaledTime;
+                    else if (Time.unscaledTime - _diagSelfAt > 8f)
+                    {
+                        _diagSelfDone = true;
+                        _show = true;
+                        _tab = 3;
+                        ReCheck();
+                    }
+                }
+
                 if (!_autoShown && !string.IsNullOrEmpty(Chronicler.LineDir)) _autoShown = true;
             }
             catch (Exception e) { UnityEngine.Debug.LogError("[ChronicleClaw] Update: " + e); }
@@ -217,6 +262,7 @@ namespace ChronicleClaw
             if (_btn.Contains(guiPoint)) return true;
             if (_show && _rect.Contains(guiPoint)) return true;
             if (_showProfiles && _profileRect.width > 1f && _profileRect.Contains(guiPoint)) return true;
+            if (_showSelfCheck && _selfCheckRect.width > 1f && _selfCheckRect.Contains(guiPoint)) return true;
             return false;
         }
 
@@ -418,6 +464,12 @@ namespace ChronicleClaw
                 if (_diagGsub >= 0) _gsub = Mathf.Clamp(_diagGsub, 0, GazeGroupKinds.Length - 1);
                 if (!string.IsNullOrEmpty(_diagBioCat)) _bioCat = _diagBioCat;
                 if (_diagTabIdx >= 0) _tab = _diagTabIdx;
+                if (_diagWuTab >= 0) _wuTab = _diagWuTab;
+                if (_diagWuCat >= 0) _wuCat = _diagWuCat;
+                if (_diagWuEnd >= 0) _wuEnd = _diagWuEnd;
+                if (_diagWuSt >= 0) _wuWSt = _diagWuSt;
+                if (_diagWuKind >= 0) _wuWKind = _diagWuKind;
+                if (_diagWuCen >= 0) _wuCentury = _diagWuCen;
             }
             if (_icon == null && Time.unscaledTime - _iconLastTry > 5f)
             {
@@ -454,6 +506,12 @@ namespace ChronicleClaw
                     // 确认层必须画在同一个模态窗口内：再开第二层 GUI.ModalWindow 会让
                     // 第一层窗口的按钮/输入在部分 Unity IMGUI 事件序列下收不到点击。
                     _profileRect = GUI.ModalWindow(0x0C1B, _profileRect, DrawProfilesWindow, "");
+                }
+
+                if (_showSelfCheck)
+                {
+                    EnsureSelfCheckRect();
+                    _selfCheckRect = GUI.ModalWindow(0x0C1C, _selfCheckRect, DrawSelfCheckWindow, "");
                 }
 
                 GUI.skin.font = prev;
@@ -499,7 +557,7 @@ namespace ChronicleClaw
         }
 
         // 诊断开关除了「在不在」还可以带参数（无人值守看界面用）：
-        //   gaze=0..3 指定神鉴大类；font=10..24 临时覆盖字号；list 只列目录、不自动打开条目。
+        //   gaze=0..3 指定神鉴大类；tab=0..3 指定顶层页签（2=谋战 3=设置）；font=10..24 临时覆盖字号；list 只列目录、不自动打开条目。
         void ReadDiagOptions()
         {
             try
@@ -514,10 +572,24 @@ namespace ChronicleClaw
                 m = Regex.Match(t, "biocat\\s*=\\s*([a-z]+)");
                 if (m.Success) _diagBioCat = m.Groups[1].Value;
                 Match mt = Regex.Match(t, "tab\\s*=\\s*(\\d)");
-                if (mt.Success) _diagTabIdx = Mathf.Clamp(int.Parse(mt.Groups[1].Value), 0, 2);
+                if (mt.Success) _diagTabIdx = Mathf.Clamp(int.Parse(mt.Groups[1].Value), 0, 3);
                 m = Regex.Match(t, "font\\s*=\\s*(\\d+)");
                 if (m.Success) _diagFont = Mathf.Clamp(int.Parse(m.Groups[1].Value), 10, 24);
                 _diagList = t.IndexOf("list", StringComparison.OrdinalIgnoreCase) >= 0;
+                _diagSelfCheck = t.IndexOf("selfcheck", StringComparison.OrdinalIgnoreCase) >= 0;
+                m = Regex.Match(t, "wutab\\s*=\\s*(\\d)");
+                if (m.Success) _diagWuTab = Mathf.Clamp(int.Parse(m.Groups[1].Value), 0, 1);
+                m = Regex.Match(t, "wucat\\s*=\\s*(\\d)");
+                if (m.Success) _diagWuCat = Mathf.Clamp(int.Parse(m.Groups[1].Value), 0, 4);
+                m = Regex.Match(t, "wuend\\s*=\\s*(\\d)");
+                if (m.Success) _diagWuEnd = Mathf.Clamp(int.Parse(m.Groups[1].Value), 0, 3);
+                m = Regex.Match(t, "wust\\s*=\\s*(\\d)");
+                if (m.Success) _diagWuSt = Mathf.Clamp(int.Parse(m.Groups[1].Value), 0, 3);
+                m = Regex.Match(t, "wukind\\s*=\\s*(\\d)");
+                if (m.Success) _diagWuKind = Mathf.Clamp(int.Parse(m.Groups[1].Value), 0, 2);
+                m = Regex.Match(t, "wucen\\s*=\\s*(\\d+)");
+                if (m.Success) _diagWuCen = Mathf.Clamp(int.Parse(m.Groups[1].Value), 0, 999999);
+                _diagWuOpen = t.IndexOf("wuopen", StringComparison.OrdinalIgnoreCase) >= 0;
             }
             catch { }
         }
@@ -603,44 +675,147 @@ namespace ChronicleClaw
             }
         }
 
-        // ---- 入口按钮「描边」试做（2026-12-20）----
-        // 执笔蟹剪影向外扩一圈描边、「史 钳」文字八邻位描边。只在绘制时叠色，不改素材文件；
-        // 若观感不好：ClawIconOutline 改 0、ClawTextOutline 改 false 即恢复原样（亦见 backup/2026-12-20_pre-outline）。
-        static readonly float ClawIconOutline = 2f;    // 图标描边半径（屏幕像素）；0 = 关
-        static readonly bool ClawTextOutline = true;   // 「史 钳」文字描边；false = 关
-        // 描边色：纯黑在木色按钮上太硬（作者反馈「黑色视觉效果不太行」），换成深栗褐 #3A1E12——
-        // 像陈年墨色，与木底、米色蟹、羊皮纸字同一暖调（对比过墨褐/酒红/暗青的离线稿，此色最稳）
-        static readonly Color ClawOutlineColor = new Color32(58, 30, 18, 255);
+        // ---- 入口按钮美化：「铜印徽章」（2026-12-22，作者全权委托）----
+        // 黑/白描边在这块棕底上都不讨好：蟹与字都是米色，描边只会把轮廓糊成一团。
+        // 现在改成——深色圆徽（暗盘 + 青铜圈 + 细内环）垫在蟹后面，底色由徽章统一提供，
+        // 蟹只留极细的墨线勾边 + 两层柔影；「史 钳」去掉八邻位描边改单层墨影（不再发胖）。
+        // 徽章与渐变底都是运行时按像素算出来的，不引入外部素材；想回退见 backup/2026-12-22_pre-launcher。
+        static readonly Color ClawInk = new Color(0.16f, 0.09f, 0.05f, 1f);
+        static readonly Color ClawTextFill = new Color(0.965f, 0.925f, 0.845f, 1f);
+        static readonly Color ClawTextShadow = new Color(0.07f, 0.045f, 0.025f, 0.88f);
+        static readonly Color ClawRimTop = new Color32(232, 197, 126, 255);
+        static readonly Color ClawRimBot = new Color32(176, 134, 72, 255);
+        const float ClawMedalRFrac = 0.415f;   // 徽章外径占贴图边长的比例（其余留给柔影）——绘制时按它把「可见直径」换算回贴图尺寸
 
-        /// <summary>贴图描边：把 alpha 剪影染色沿一圈错位叠画（外圈 16 向 + 内圈 8 向），再把本色图压回中间。</summary>
-        static void DrawTexOutlined(Rect r, Texture2D tex, float radius)
+        // 正片叠底用的「src over dst」（直通 alpha）
+        static void Over(ref Color dst, Color src)
         {
-            Color prev = GUI.color;
-            GUI.color = ClawOutlineColor;
-            for (int ring = 0; ring < 2; ring++)
-            {
-                float rad = ring == 0 ? radius : radius * 0.55f;
-                int n = ring == 0 ? 16 : 8;
-                for (int i = 0; i < n; i++)
-                {
-                    float a = i * (Mathf.PI * 2f / n);
-                    GUI.DrawTexture(new Rect(r.x + Mathf.Cos(a) * rad, r.y + Mathf.Sin(a) * rad, r.width, r.height),
-                                    tex, ScaleMode.ScaleToFit, true);
-                }
-            }
-            GUI.color = prev;
-            GUI.DrawTexture(r, tex, ScaleMode.ScaleToFit, true);
+            float sa = src.a, da = dst.a;
+            float oa = sa + da * (1f - sa);
+            if (oa <= 0.0001f) { dst = new Color(0, 0, 0, 0); return; }
+            dst.r = (src.r * sa + dst.r * da * (1f - sa)) / oa;
+            dst.g = (src.g * sa + dst.g * da * (1f - sa)) / oa;
+            dst.b = (src.b * sa + dst.b * da * (1f - sa)) / oa;
+            dst.a = oa;
         }
 
-        /// <summary>绝对定位文字 + 描边：先在 8 个邻位画描边色，再把填色字压回原位。</summary>
-        static void GuiLabelOutlined(Rect r, string text, GUIStyle st, Color fill)
+        /// <summary>入口按钮专用底：圆角矩形 + 上下渐变 + 1px 暖金细边（9-slice，style.border 取 radius+2）。</summary>
+        static Texture2D PlateTex(int n, float radius, Color top, Color bottom, Color edge)
+        {
+            Texture2D t = new Texture2D(n, n, TextureFormat.RGBA32, false);
+            float br = 1.1f;
+            for (int y = 0; y < n; y++)
+            {
+                Color row = Color.Lerp(bottom, top, y / (float)(n - 1));   // Unity 纹理 y=0 在下
+                for (int x = 0; x < n; x++)
+                {
+                    float px = x + 0.5f, py = y + 0.5f;
+                    float cx = Mathf.Clamp(px, radius, n - radius), cy = Mathf.Clamp(py, radius, n - radius);
+                    float qx = px - cx, qy = py - cy;
+                    float d = Mathf.Sqrt(qx * qx + qy * qy) - radius;   // 圆角矩形有向距离（<0 在内）
+                    float aa = Mathf.Clamp01(0.5f - d);
+                    if (aa <= 0f) { t.SetPixel(x, y, new Color(0, 0, 0, 0)); continue; }
+                    float eb = Mathf.Clamp01(d + br + 0.5f);            // 靠边 1px 过渡到边线色
+                    Color c = Color.Lerp(new Color(row.r, row.g, row.b, 1f), new Color(edge.r, edge.g, edge.b, 1f), eb);
+                    t.SetPixel(x, y, new Color(c.r, c.g, c.b, row.a * aa));
+                }
+            }
+            t.Apply();
+            t.hideFlags = HideFlags.HideAndDontSave;
+            t.wrapMode = TextureWrapMode.Clamp;
+            return t;
+        }
+
+        /// <summary>铜印徽章贴图：柔影 + 径向渐变暗盘 + 上下渐变青铜圈 + 细内环（逐像素合成，128×128）。</summary>
+        static Texture2D MedalTex(int n)
+        {
+            Texture2D t = new Texture2D(n, n, TextureFormat.RGBA32, false);
+            float c = n * 0.5f;
+            float R = n * ClawMedalRFrac;   // 徽章外径（四周留白给柔影）
+            float rimW = n * 0.052f;        // 青铜圈宽
+            float ringR = R - rimW - n * 0.052f;
+            float ringW = Mathf.Max(0.8f, n * 0.010f);
+            float shOff = n * 0.035f, shBlur = n * 0.055f;
+            Color discIn = new Color(0.205f, 0.150f, 0.100f, 1f);
+            Color discOut = new Color(0.095f, 0.064f, 0.042f, 1f);
+            Color ringCol = new Color(ClawRimTop.r, ClawRimTop.g, ClawRimTop.b, 0.40f);
+            for (int y = 0; y < n; y++)
+            {
+                for (int x = 0; x < n; x++)
+                {
+                    float dx = x + 0.5f - c, dy = y + 0.5f - c;
+                    float d = Mathf.Sqrt(dx * dx + dy * dy);
+                    Color acc = new Color(0, 0, 0, 0);
+                    // ① 柔影：向下偏移的椭圆，用平滑衰减模拟高斯
+                    float sd = Mathf.Sqrt(dx * dx + (dy + shOff) * (dy + shOff)) - R * 0.985f;
+                    float sa = Mathf.Clamp01(-sd / shBlur);
+                    sa = sa * sa * (3f - 2f * sa) * 0.50f;
+                    if (sa > 0.001f) Over(ref acc, new Color(0f, 0f, 0f, sa));
+                    // ② 暗盘：径向渐变（中心略亮，靠边收暗）
+                    float discA = Mathf.Clamp01(R - d + 0.5f);
+                    if (discA > 0f)
+                    {
+                        float u = Mathf.Clamp01(d / (R - rimW));
+                        Color dc = Color.Lerp(discIn, discOut, u * u);
+                        dc.a = discA;
+                        Over(ref acc, dc);
+                    }
+                    // ③ 青铜圈：上亮下暗的金属渐变
+                    float rimA = Mathf.Clamp01(d - (R - rimW) + 0.5f) * Mathf.Clamp01(R - d + 0.5f);
+                    if (rimA > 0f)
+                    {
+                        float vy = Mathf.Clamp01(dy / R * 0.5f + 0.5f);
+                        Color rc = Color.Lerp(ClawRimBot, ClawRimTop, vy);
+                        rc.a = rimA;
+                        Over(ref acc, rc);
+                    }
+                    // ④ 细内环（阴刻线）
+                    float rla = Mathf.Clamp01(1f - Mathf.Abs(d - ringR) / ringW);
+                    if (rla > 0f && discA > 0f) { Color lc = ringCol; lc.a *= rla * discA; Over(ref acc, lc); }
+                    t.SetPixel(x, y, acc);
+                }
+            }
+            t.Apply();
+            t.hideFlags = HideFlags.HideAndDontSave;
+            t.wrapMode = TextureWrapMode.Clamp;
+            return t;
+        }
+
+        /// <summary>入口图标：铜印徽章垫底 → 蟹的柔影（两层错位）→ 极细墨线勾边 → 蟹本体。</summary>
+        void DrawClawIcon(Rect iconR)
+        {
+            float disc = Mathf.Min(Mathf.Min(iconR.width - 8f, iconR.height - 6f), _btn.width - 24f);   // 可见徽章直径（默认 62）
+            float texSize = disc / (2f * ClawMedalRFrac);   // 贴图里只有 2×0.415 是徽章本体，其余是柔影留白
+            Rect medR = new Rect(iconR.center.x - texSize * 0.5f, iconR.center.y - texSize * 0.5f, texSize, texSize);
+            if (_texClawMedal != null) GUI.DrawTexture(medR, _texClawMedal, ScaleMode.StretchToFill, true);
+            Texture2D tex = _crab != null ? _crab : _icon;
+            if (tex == null) return;
+            float cs = disc * 0.78f;   // 蟹略小于徽章内盘，四周留出一圈暗盘与铜圈
+            Rect cr = new Rect(medR.center.x - cs * 0.5f, medR.center.y - cs * 0.5f + 0.6f, cs, cs);
+            Color prev = GUI.color;
+            // 柔影：蟹剪影染黑半透明叠两层（近实远虚）
+            GUI.color = new Color(0f, 0f, 0f, 0.30f);
+            GUI.DrawTexture(new Rect(cr.x, cr.y + 2.4f, cr.width, cr.height), tex, ScaleMode.ScaleToFit, true);
+            GUI.color = new Color(0f, 0f, 0f, 0.34f);
+            GUI.DrawTexture(new Rect(cr.x, cr.y + 1.5f, cr.width, cr.height), tex, ScaleMode.ScaleToFit, true);
+            // 墨线勾边（8 向，细）：底已是暗盘，只为收净剪影边缘、把腿间缝隙压实
+            GUI.color = ClawInk;
+            for (int i = 0; i < 8; i++)
+            {
+                float a = i * (Mathf.PI * 2f / 8f);
+                GUI.DrawTexture(new Rect(cr.x + Mathf.Cos(a) * 1.15f, cr.y + Mathf.Sin(a) * 1.15f, cr.width, cr.height),
+                                tex, ScaleMode.ScaleToFit, true);
+            }
+            GUI.color = prev;
+            GUI.DrawTexture(cr, tex, ScaleMode.ScaleToFit, true);
+        }
+
+        /// <summary>绝对定位文字 + 单层墨影（替代原先的八邻位描边：描边会把 12–18px 的粗字糊成一团）。</summary>
+        static void GuiLabelShadowed(Rect r, string text, GUIStyle st, Color fill, Color shadow, float dy)
         {
             Color prev = GUI.contentColor;
-            GUI.contentColor = ClawOutlineColor;
-            for (int dx = -1; dx <= 1; dx++)
-                for (int dy = -1; dy <= 1; dy++)
-                    if (dx != 0 || dy != 0)
-                        L.GuiLabel(new Rect(r.x + dx, r.y + dy, r.width, r.height), text, st);
+            GUI.contentColor = shadow;
+            L.GuiLabel(new Rect(r.x, r.y + dy, r.width, r.height), text, st);
             GUI.contentColor = fill;
             L.GuiLabel(r, text, st);
             GUI.contentColor = prev;
@@ -655,43 +830,35 @@ namespace ChronicleClaw
                 BuildTex();
                 if (_btnStyle == null)
                 {
-                    _btnStyle = MakeBtn(_texOff, _texHover, new Color(0.90f, 0.86f, 0.76f), TextAnchor.MiddleCenter);
+                    _btnStyle = MakeBtn(_texClawOff, _texClawOffHi, new Color(0.90f, 0.86f, 0.76f), TextAnchor.MiddleCenter);
                     _btnStyle.margin = new RectOffset(0, 0, 0, 0);
+                    _btnStyle.border = new RectOffset(10, 10, 10, 10);   // 48px 底图、圆角 8 → 9-slice 切角 10
                 }
-                _btnStyle.normal.background = _show ? _texSubOn : _texOff;
-                _btnStyle.hover.background = _show ? _texSubOn : _texHover;
+                _btnStyle.normal.background = _show ? _texClawOn : _texClawOff;
+                _btnStyle.hover.background = _show ? _texClawOnHi : _texClawOffHi;
+                _btnStyle.active.background = _show ? _texClawOnHi : _texClawOffHi;
+                _btnStyle.focused.background = _show ? _texClawOn : _texClawOff;
 
                 GUI.Box(_btn, GUIContent.none, _btnStyle);
 
                 float pad = 8f;
-                float textH = Mathf.Clamp(_fs + 6f, 18f, 30f);
-                Rect iconR = new Rect(_btn.x + pad, _btn.y + pad, _btn.width - pad * 2f, _btn.height - textH - pad * 1.5f);
-                if (_crab != null)
-                {
-                    if (ClawIconOutline > 0f) DrawTexOutlined(iconR, _crab, ClawIconOutline);
-                    else GUI.DrawTexture(iconR, _crab, ScaleMode.ScaleToFit, true);
-                }
-                else if (_icon != null) GUI.DrawTexture(iconR, _icon, ScaleMode.ScaleToFit, true);
-
-                // 题字按按钮内宽自适配字号：中文「史 钳」两字宽裕，但 EN «ChronicleClaw» / RU «Хроноклешня»
-                // 在 12px 下实测宽约 87–88px，超过 86px 按钮内宽 → 居中两端都被裁（作者截图「ChronicleCla」）。
+                // 题字：起点给到比正文大一号（中文「史 钳」两字吃得下 20px，比原先 12px 的小字更镇得住按钮）；
+                // 外文（ChronicleClaw / Хроноклешня）由下面的自适配循环缩到放得下为止。
                 string cap = I18n.T("史 钳");
+                int capFs = Mathf.Clamp(_fs + 2, 12, 22);   // 与页眉同大（16px）：再大这款像素字体的「史」会糊成「虫」
                 if (_clawText != null)
                 {
-                    int capFs = Mathf.Clamp(_fs - 2, 11, 22);
-                    float maxW = _btn.width - 8f;      // 留 4px 给描边与圆角
+                    float maxW = _btn.width - 12f;
                     _clawText.fontSize = capFs;
                     while (capFs > 8 && TextW(_clawText, cap) > maxW) { capFs--; _clawText.fontSize = capFs; }
                 }
+                float textH = Mathf.Clamp(capFs + 6f, 18f, 30f);
+                Rect iconR = new Rect(_btn.x + pad, _btn.y + pad, _btn.width - pad * 2f, _btn.height - textH - pad * 1.5f);
+                DrawClawIcon(iconR);   // 铜印徽章 + 蟹（柔影/墨线勾边），2026-12-22 美化
 
                 Color prev = GUI.contentColor;
                 Rect labR = new Rect(_btn.x, _btn.y + _btn.height - textH - 2f, _btn.width, textH);
-                if (ClawTextOutline) GuiLabelOutlined(labR, cap, _clawText, new Color(0.95f, 0.91f, 0.82f));   // 深底上才看得见蟹
-                else
-                {
-                    GUI.contentColor = new Color(0.95f, 0.91f, 0.82f);   // 深底上才看得见蟹
-                    L.GuiLabel(labR, cap, _clawText);
-                }
+                GuiLabelShadowed(labR, cap, _clawText, ClawTextFill, ClawTextShadow, 1.5f);   // 墨影代替描边：字不再发胖
                 GUI.contentColor = prev;
 
                 L.GuiLabel(new Rect(_btn.x - 10f, _btn.y - 19f, _btn.width + 20f, 18f),
@@ -788,12 +955,14 @@ namespace ChronicleClaw
             GUILayout.BeginHorizontal();
             if (L.Button("世 界 史", _tab == 0 ? _tabOn : _tabOff, GUILayout.Height(RowH(12)))) _tab = 0;
             if (L.Button("神 鉴", _tab == 1 ? _tabOn : _tabOff, GUILayout.Height(RowH(12)))) _tab = 1;
-            if (L.Button("设 置", _tab == 2 ? _tabOn : _tabOff, GUILayout.Height(RowH(12)))) _tab = 2;
+            if (L.Button("谋 战", _tab == 2 ? _tabOn : _tabOff, GUILayout.Height(RowH(12)))) _tab = 2;
+            if (L.Button("设 置", _tab == 3 ? _tabOn : _tabOff, GUILayout.Height(RowH(12)))) _tab = 3;
             GUILayout.EndHorizontal();
             GUILayout.Space(4);
 
             if (_tab == 0) DrawBook();
             else if (_tab == 1) DrawGaze();
+            else if (_tab == 2) DrawWuPage();
             else DrawSettings();
 
             GUILayout.Space(2);
@@ -859,6 +1028,12 @@ namespace ChronicleClaw
             _texCardOn = RoundTex(new Color(0.38f, 0.32f, 0.23f, 1f));
             _texSubOn = RoundTex(new Color(0.46f, 0.39f, 0.27f, 1f));
             _texSep = SolidTex(new Color(0.80f, 0.70f, 0.48f, 0.30f));
+            // 入口按钮专用：关窗=深咖、开窗=橄榄棕，悬停各提亮一档；圆角 8 + 1px 暖金细边（9-slice border=10）
+            _texClawOff = PlateTex(48, 8f, new Color(0.255f, 0.215f, 0.165f, 0.97f), new Color(0.175f, 0.148f, 0.115f, 0.97f), new Color(0.80f, 0.66f, 0.40f, 1f));
+            _texClawOffHi = PlateTex(48, 8f, new Color(0.335f, 0.285f, 0.215f, 0.99f), new Color(0.245f, 0.208f, 0.158f, 0.99f), new Color(0.88f, 0.74f, 0.46f, 1f));
+            _texClawOn = PlateTex(48, 8f, new Color(0.500f, 0.425f, 0.295f, 1f), new Color(0.405f, 0.345f, 0.240f, 1f), new Color(0.86f, 0.72f, 0.45f, 1f));
+            _texClawOnHi = PlateTex(48, 8f, new Color(0.550f, 0.470f, 0.330f, 1f), new Color(0.455f, 0.390f, 0.270f, 1f), new Color(0.93f, 0.79f, 0.51f, 1f));
+            _texClawMedal = MedalTex(128);
         }
 
         // 古卷配色：底=深褐，字=米色，选中=暖金
@@ -934,6 +1109,12 @@ namespace ChronicleClaw
                 _meta.wordWrap = true;
                 if (_font != null) _meta.font = _font;
 
+                // 自检报告行：rich text（✓/!/✗ 与读数上色），折行
+                _scLine = new GUIStyle(GUI.skin.label);
+                _scLine.wordWrap = true;
+                _scLine.richText = true;
+                if (_font != null) _scLine.font = _font;
+
                 _kvKey = new GUIStyle(GUI.skin.label);
                 if (_font != null) _kvKey.font = _font;
                 _kvVal = new GUIStyle(GUI.skin.label);
@@ -960,6 +1141,8 @@ namespace ChronicleClaw
                 _clawText = new GUIStyle(GUI.skin.label);
                 _clawText.alignment = TextAnchor.MiddleCenter;
                 _clawText.fontStyle = FontStyle.Bold;
+                // 像素字体在 16px 时「史」的底下一捺会压到行框外，Clip 会把它切掉（看着像「虫」）→ 允许溢出
+                _clawText.clipping = TextClipping.Overflow;
                 if (_font != null) _clawText.font = _font;
 
                 _field = new GUIStyle(GUI.skin.textField);
@@ -989,6 +1172,7 @@ namespace ChronicleClaw
             _toggle.fontSize = fs;
             _clawText.fontSize = Mathf.Clamp(fs - 2, 11, 22);
             _meta.fontSize = Math.Max(10, fs - 2);
+            if (_scLine != null) _scLine.fontSize = Math.Max(11, fs - 1);
             _kvKey.fontSize = fs;
             _kvVal.fontSize = fs;
             _navOn.fontSize = fs;
@@ -1080,7 +1264,7 @@ namespace ChronicleClaw
 
             GUILayout.BeginHorizontal();
 
-            float volW = Mathf.Max(132f, _fs * 9f);
+            float volW = CenturyColW(cents, 132f);
             GUILayout.BeginVertical(GUILayout.Width(volW));
             _scrollLeft = GUILayout.BeginScrollView(_scrollLeft, GUILayout.ExpandHeight(true));
             if (L.Button(_century < 0 ? "▸ 全 部" : "全 部",
@@ -1433,6 +1617,7 @@ namespace ChronicleClaw
             }
 
             GazeNav("人 物", Chronicler.Bios.Count, 3, navW);
+            // 谋 战 已于 2026-12-22 升为顶层页签（DrawWuPage），神鉴只留四类实体
 
             GUILayout.Space(8);
             // 三个状态并排，比一个「循环切换」的按钮直观（人物页：在世 / 已亡）
@@ -1465,15 +1650,18 @@ namespace ChronicleClaw
             // 内宽留 28px 余量（窗口左右边距 ~11px/边）：定宽不得超过真实内宽，否则 GUILayout.Window 会把窗口越撑越大
             float gazeRightW = Mathf.Max(240f, Mathf.Max(300f, _rect.width - 28f) - navW - 6f);
             GUILayout.BeginVertical(GUILayout.Width(gazeRightW));
-            // 纵向滚动条常显：滚动条出现/消失不再改变可用宽度，折行标签在 Layout 与 Repaint 高度一致（否则会叠字）
-            _scrollBody = GUILayout.BeginScrollView(_scrollBody, false, true,
-                GUIStyle.none, GUI.skin.verticalScrollbar, GUIStyle.none, GUILayout.ExpandHeight(true));
 
-            if (_gaze == 3) DrawBios();
-            else if (!string.IsNullOrEmpty(_sel)) DrawChronicle(_sel);
-            else DrawGazeList();
+            {
+                // 纵向滚动条常显：滚动条出现/消失不再改变可用宽度，折行标签在 Layout 与 Repaint 高度一致（否则会叠字）
+                _scrollBody = GUILayout.BeginScrollView(_scrollBody, false, true,
+                    GUIStyle.none, GUI.skin.verticalScrollbar, GUIStyle.none, GUILayout.ExpandHeight(true));
 
-            GUILayout.EndScrollView();
+                if (_gaze == 3) DrawBios();
+                else if (!string.IsNullOrEmpty(_sel)) DrawChronicle(_sel);
+                else DrawGazeList();
+
+                GUILayout.EndScrollView();
+            }
             GUILayout.EndVertical();
 
             GUILayout.EndHorizontal();
@@ -1527,7 +1715,7 @@ namespace ChronicleClaw
             "描述", "立国", "立城", "始立", "始祖物种", "主要物种", "物种", "性格", "名望", "联盟",
             "忠诚", "储粮", "民力", "创立者", "创始之地", "创始之国", "创始氏族", "典籍", "言者",
             "年龄", "性别", "族类", "籍贯", "城邑", "氏族", "信仰", "职业", "特质", "欢乐", "语录", "生平", "小传",
-            "名望", "心境", "寿命", "子女", "财富", "栏目", "将", "属城", "成员", "盟约", "历任将"
+            "名望", "心境", "寿命", "子女", "财富", "栏目", "将", "属城", "成员", "盟约", "历任将", "疆域", "次数"
         };
         float KvKeyW()
         {
@@ -1664,6 +1852,25 @@ namespace ChronicleClaw
             L.Label(head, _meta);
             if (r.alias.Count > 0) L.Label("旧名：" + string.Join("、", r.alias.ToArray()), _meta);
 
+            // 「纪略」提要（2026-12-21）：群体六类（氏族/宗教/文化/语言/军队/联盟）与王国「国史」同一个路子——
+            // 只写活档案里真有的：始立与创者 / 教义·习俗·文法·血脉 / 盛衰峰值与年份 / 奉行之国 / 历任将 / 盟约列国。
+            if (r.kind == Registry.KindGroup)
+            {
+                GazeSection("纪略");
+                List<string> gdig = GroupDigest(r);
+                if (gdig.Count == 0) L.Label("（档中未记其事）", _meta);
+                for (int i = 0; i < gdig.Count; i++) L.Label(gdig[i], _meta);
+            }
+
+            // 「国史」提要（2026-12-21）：照王国史大纲拣可考者成句——族属与立国 / 国祚 / 极盛 / 政俗文教 / 邦交。
+            // 大纲里不可考的（继承法、官制、律法、阶层、物价、传说、史料考辨）不编。
+            if (r.kind == Registry.KindKingdom)
+            {
+                GazeSection("国史");
+                List<string> dig = KingdomDigest(r);
+                for (int i = 0; i < dig.Count; i++) L.Label(dig[i], _meta);
+            }
+
             GazeSection("属性");
             if (r.kind == Registry.KindKingdom)
             {
@@ -1673,6 +1880,8 @@ namespace ChronicleClaw
                 GazeKV(r.state == Registry.StateAlive ? "今王" : "末王", Or(r.Get("king"), "—"));
                 GazeKV("辖城", NowPeak(r, "cities"));
                 GazeKV("人口", NowPeak(r, "pop"));
+                int zones = r.Num("zones", -1);
+                if (zones > 0) GazeKV("疆域", (zones * 64L).ToString("N0") + " 格（" + zones + " 区）");
                 int kings = r.Num("kings", -1);
                 if (kings > 0) GazeKV("历代王", kings.ToString("N0") + " 任");
                 GazeKV("王室氏族", Or(r.Get("clan"), "—"));
@@ -1781,6 +1990,36 @@ namespace ChronicleClaw
             int px = r.Num("x", -1), py = r.Num("y", -1);
             if (px >= 0 && py >= 0) GazeKV("地望", "(" + px + "," + py + ")");
 
+            // 群体志的分节（2026-12-21）：军队列「历任将」；宗教/文化/语言/氏族列「奉行之国」（由王国快照反查）。
+            if (r.kind == Registry.KindGroup)
+            {
+                if (r.sub == "army")
+                {
+                    List<string> capLines = ArmyCaptainLines(r);
+                    if (capLines.Count > 0)
+                    {
+                        GazeSection("历任将（" + capLines.Count + " 任）");
+                        for (int i = 0; i < capLines.Count; i++) L.Label("　" + capLines[i], _meta);
+                    }
+                }
+                else if (r.sub == "religion" || r.sub == "culture" || r.sub == "language" || r.sub == "clan")
+                {
+                    List<Registry.Row> patrons = GroupPatrons(r);
+                    if (patrons.Count > 0)
+                    {
+                        GazeSection(PatronTitle(r.sub) + "（" + patrons.Count + "）");
+                        for (int i = 0; i < patrons.Count; i++)
+                        {
+                            Registry.Row k = patrons[i];
+                            string s = "· " + Or(k.name, "(无名)") + "　" + Registry.StateText(k);
+                            string kk = k.Get("king");
+                            if (k.state == Registry.StateAlive && kk.Length > 0) s += "　今王 " + kk;
+                            L.Label(s, _meta);
+                        }
+                    }
+                }
+            }
+
             if (r.kind == Registry.KindKingdom)
             {
                 GazeSection("王位世系");
@@ -1791,9 +2030,55 @@ namespace ChronicleClaw
                 else
                     for (int i = 0; i < line.Count; i++)
                         L.Label("　" + line[i], _meta);
+
+                // 城邑（2026-12-21）：按 city 档案里记的属国 id 列；旧档没 kid 就按归属名认。
+                List<Registry.Row> cities = KingdomCities(r);
+                GazeSection("城邑（" + cities.Count + "）");
+                if (cities.Count == 0)
+                    L.Label("（档中未记城邑）", _meta);
+                else
+                    for (int i = 0; i < cities.Count && i < 60; i++)
+                    {
+                        Registry.Row c = cities[i];
+                        string s = "· " + Or(c.name, "(无名)");
+                        int fy = FdYear(c.Get("fd"));
+                        if (fy >= 0) s += "　第 " + fy.ToString("N0") + " 年立";
+                        int cp = c.PeakNum("pop", -1);
+                        if (cp > 0) s += "　民 " + cp.ToString("N0");
+                        s += "　" + Registry.StateText(c);
+                        L.Label(s, _meta);
+                    }
+                if (cities.Count > 60) L.Label("……另有 " + (cities.Count - 60) + " 座。", _meta);
+
+                // 邦交与战事（2026-12-21）：战争条 eid 本轮才修真，老档按名字快照认领，见 Chronicler.WarEntriesOf。
+                List<Chronicler.Entry> wars = Chronicler.WarEntriesOf(r);
+                List<string> wlines = new List<string>();
+                HashSet<string> wseen = new HashSet<string>();
+                for (int i = 0; i < wars.Count; i++)
+                {
+                    Chronicler.Entry e = wars[i];
+                    string opp = Chronicler.OpponentOf(e, r);
+                    string l;
+                    if (opp.Length == 0) l = e.text;
+                    else l = "第 " + e.year.ToString("N0") + " 年　与 " + opp + (e.id == "war_start" ? " 开战" : " 罢兵言和");
+                    if (!wseen.Add(e.year + "|" + e.id + "|" + opp)) continue;
+                    wlines.Add(l);
+                }
+                GazeSection("邦交与战事（" + wlines.Count + "）");
+                if (wlines.Count == 0)
+                    L.Label("（史册未载战事）", _meta);
+                else
+                {
+                    for (int i = 0; i < wlines.Count && i < 40; i++) L.Label("　" + wlines[i], _meta);
+                    if (wlines.Count > 40) L.Label("……另有 " + (wlines.Count - 40) + " 条，见世界史。", _meta);
+                }
             }
 
-            List<Chronicler.Entry> chron = Chronicler.EntriesOf(r.id);
+            // 王国用「王国编年」：eid 认领的条目 + 名字认领的战事（否则老档战事永不列）。
+            List<Chronicler.Entry> chron = r.kind == Registry.KindKingdom
+                ? Chronicler.KingdomEntriesOf(r)
+                : r.kind == Registry.KindGroup ? Chronicler.GroupEntriesOf(r)
+                : Chronicler.EntriesOf(r.id);
             GazeSection("编年（" + chron.Count + " 条）");
             if (chron.Count == 0)
                 L.Label("（无条目：相关事迹只见于正文）", _meta);
@@ -1801,7 +2086,11 @@ namespace ChronicleClaw
             for (int i = 0; i < show; i++)
             {
                 Chronicler.Entry e = chron[i];
-                string t = e.year >= 0 ? "第 " + e.year.ToString("N0") + " 年　" + e.text : e.text;
+                // 正文自带的「第 N 年，X月。」已经点了年份，别再在外面套一层「第 N 年　」（旧显示会出现
+                // 「第 1 年　第 1 年，首春月。…」这种重复）。
+                string t = e.text ?? "";
+                if (e.year >= 0 && !t.StartsWith("第 ", StringComparison.Ordinal))
+                    t = "第 " + e.year.ToString("N0") + " 年　" + t;
                 L.Label(Chronicler.CnizeIds(t), _meta);
             }
             if (chron.Count > show) L.Label("……另有 " + (chron.Count - show) + " 条，见世界史。", _meta);
@@ -1821,6 +2110,893 @@ namespace ChronicleClaw
                 tail += "。";
                 L.Label(tail, _meta);
             }
+        }
+
+        // ---------- 谋 战（2026-12-21 加；2026-12-22 升为顶层页签） ----------
+        // 把世界史里散落的「计划与阴谋」（plot_start / plot_end）与「战争」（war_start / war_end）
+        // 配成一件件完整的事，可翻可点。数据全部取自编年条目本身（见 Chronicler.PlotRecs / WarRecs），不另立档案。
+        static string WuYm(int y, int m)
+        {
+            if (y < 0) return "";
+            string s = "第 " + y.ToString("N0") + " 年";
+            if (m >= 1)
+            {
+                string[] loc = GameBridge.MonthNames();
+                if (loc != null && m - 1 < loc.Length && !string.IsNullOrEmpty(loc[m - 1])) s += " " + loc[m - 1];
+                else s += " " + m + " 月";
+            }
+            return s;
+        }
+        static string WuPlotState(Chronicler.PlotRec r)
+        {
+            return r.state == 1 ? "事成" : r.state == 2 ? "事败" : "未竟";
+        }
+        static string WuPlotTitle(Chronicler.PlotRec r)
+        {
+            string s = Or(r.who, "(无名)") + "　「" + Or(r.pname, "未载名目") + "」";
+            if (!string.IsNullOrEmpty(r.target)) s += " → " + r.target;
+            return s;
+        }
+        /// <summary>并作一段的阴谋（凡 N 次）：成/败/未竟明细（2026-12-22）。
+        /// detail=false 时只有「清一色同结局」（如全败）就不重复列明细——结局栏已写过「事败」，再写（败 2）啰嗦；
+        /// 混合结局（成 1 · 败 6）才列出来。</summary>
+        static string WuPlotTally(Chronicler.PlotRec r, bool detail)
+        {
+            if (r.times <= 1) return "";
+            string s = "凡 " + r.times.ToString("N0") + " 次";
+            int kinds = (r.ok > 0 ? 1 : 0) + (r.fail > 0 ? 1 : 0) + (r.open > 0 ? 1 : 0);
+            if (!detail && kinds <= 1) return s;
+            s += "（";
+            bool first = true;
+            if (r.ok > 0) { s += "成 " + r.ok.ToString("N0"); first = false; }
+            if (r.fail > 0) { s += (first ? "" : " · ") + "败 " + r.fail.ToString("N0"); first = false; }
+            if (r.open > 0) { s += (first ? "" : " · ") + "未竟 " + r.open.ToString("N0"); }
+            return s + "）";
+        }
+        static string WuPlotSpan(Chronicler.PlotRec r)
+        {
+            string st = WuYm(r.sy, r.sm), en = WuYm(r.ey, r.em);
+            string state = WuPlotState(r);
+            string main;
+            if (st.Length == 0) main = (en.Length > 0 ? en : "?") + "　" + state + "（起意失载）";
+            else if (en.Length == 0) main = st + " — …　" + state;
+            else main = st + " — " + en + "　" + state;
+            string extra = WuPlotTally(r, false);
+            if (extra.Length > 0) main += "　" + extra;
+            return main;
+        }
+        static string WuWarTitle(Chronicler.WarRec r)
+        {
+            string a = Or(r.a, "?"), b = r.b ?? "";
+            bool zh = I18n.Current == I18n.Lang.Zh;
+            if (b == "世间") return a + (zh ? " 向世间宣战" : " " + I18n.T("向世间宣战"));
+            if (b.Length == 0) return a;
+            return a + (zh ? " 与 " : (I18n.Current == I18n.Lang.Ru ? " против " : " vs ")) + b;
+        }
+        static string WuWarSpan(Chronicler.WarRec r)
+        {
+            string st = WuYm(r.sy, r.sm), en = WuYm(r.ey, r.em);
+            if (st.Length == 0) return (en.Length > 0 ? en : "?") + "　和议（开战失载）";
+            if (!r.ended) return st + " — …　未和";
+            return st + " — " + en + "　和议";
+        }
+        static string WuYears(int a, int b)
+        {
+            if (a < 0 || b < 0) return "—";
+            int n = b - a;
+            if (n <= 0) return "不足一年";
+            return n.ToString("N0") + " 年";
+        }
+
+        // 记录里 eid 的实体段（K:/C:/R:/Cu:/L:/Cl:/Am:/Al:）→ 活档案里对得上的行（去重）
+        static void WuEidRows(List<Chronicler.Entry> evs, List<Registry.Row> outRows)
+        {
+            for (int i = 0; i < evs.Count; i++)
+            {
+                string[] ps = (evs[i].eid ?? "").Split('|');
+                for (int k = 0; k < ps.Length; k++)
+                {
+                    string p = ps[k].Trim();
+                    if (p.Length < 3 || p[1] != ':' || p[0] == 'A') continue;   // A: 是阴谋实例号，不是档案
+                    Registry.Row rr = Registry.Find(p);
+                    if (rr != null && !outRows.Contains(rr)) outRows.Add(rr);
+                }
+            }
+        }
+        static Registry.Row WuFindKingdom(string name)
+        {
+            if (string.IsNullOrEmpty(name) || name == "世间") return null;
+            List<Registry.Row> ks = Registry.Rows(Registry.KindKingdom, "", -1);
+            for (int i = 0; i < ks.Count; i++)
+            {
+                if (ks[i].name == name) return ks[i];
+                for (int k = 0; k < ks[i].alias.Count; k++) if (ks[i].alias[k] == name) return ks[i];
+            }
+            return null;
+        }
+        bool WuRelButtons(List<Registry.Row> rel)
+        {
+            for (int i = 0; i < rel.Count; i++)
+            {
+                Registry.Row rr = rel[i];
+                string kd = rr.kind == Registry.KindKingdom ? "王国"
+                          : rr.kind == Registry.KindCity ? "城市" : GroupLabel(rr.sub);
+                string lbl = "▸ " + Or(rr.name, "(无名)") + " · " + I18n.T(kd);
+                if (L.Button(lbl, _card))
+                {
+                    _filter = -1;
+                    if (rr.kind == Registry.KindKingdom) _gaze = 0;
+                    else if (rr.kind == Registry.KindCity) _gaze = 1;
+                    else
+                    {
+                        _gaze = 2; _gsubOpen = true;
+                        for (int k = 0; k < GazeGroupKinds.Length; k++) if (GazeGroupKinds[k] == rr.sub) { _gsub = k; break; }
+                    }
+                    _sel = rr.id; _wuSel = ""; _scrollBody = Vector2.zero;
+                    return true;
+                }
+            }
+            return false;
+        }
+        void WuEntryLines(List<Chronicler.Entry> evs)
+        {
+            List<Chronicler.Entry> se = new List<Chronicler.Entry>(evs);
+            se.Sort(Chronicler.EntryCmpSeq);
+            for (int i = 0; i < se.Count && i < 60; i++)
+            {
+                Chronicler.Entry e = se[i];
+                string t = e.text ?? "";
+                if (e.year >= 0 && !t.StartsWith("第 ", StringComparison.Ordinal))
+                    t = "第 " + e.year.ToString("N0") + " 年　" + t;
+                L.Label(Chronicler.CnizeIds(t), _meta);
+            }
+            if (evs.Count > 60) L.Label("……另有 " + (evs.Count - 60) + " 条，见世界史。", _meta);
+        }
+
+        // ---------- 「谋 战」顶层页签（2026-12-22 从神鉴栏目升格） ----------
+        // 原来挂在神鉴第 5 个栏目里，但它不是实体名册而是「专题账」（计划与阴谋 / 战争），
+        // 自带两页签 + 百年栏 + chips 一套独立导航，与神鉴「目录→志」的范式不同，故提为顶层页签。
+        void DrawWuPage()
+        {
+            float w = Mathf.Max(300f, _rect.width - 28f);
+            GUILayout.BeginVertical(GUILayout.Width(w));
+            DrawWuZhan(w);
+            GUILayout.EndVertical();
+        }
+
+        // ---- 谋战分类（2026-12-22 加）----
+        // 平铺 160+ 条太长：阴谋按「名目」归成 权谋 / 法术 / 文事 / 其他 四大类，另按结局可再筛一遍；
+        // 战争按「状态」（已和 / 未和 / 失载）与「对象」（两国之战 / 世间之战）筛。数字随另一维联动（分面计数）。
+        static readonly string[] WuPlotCatLbls = { "全部", "权谋", "法术", "文事", "其他" };
+        static readonly string[] WuPlotEndLbls = { "全部", "事成", "事败", "未竟" };
+        static readonly string[] WuWarStLbls = { "全部", "已和", "未和", "失载" };
+        static readonly string[] WuWarKindLbls = { "全部", "两国之战", "世间之战" };
+
+        /// <summary>阴谋名目归大类：1 权谋（叛乱 / 战争 / 联盟 …）2 法术（施法 / 召唤 / 术 …）3 文事（书籍 …）4 其他。</summary>
+        static int WuPlotCat(Chronicler.PlotRec r)
+        {
+            string s = r.pname ?? "";
+            if (s.IndexOf("叛乱") >= 0 || s.IndexOf("叛") >= 0 || s.IndexOf("战争") >= 0 || s.IndexOf("联盟") >= 0 ||
+                s.IndexOf("篡") >= 0 || s.IndexOf("弑") >= 0 || s.IndexOf("刺杀") >= 0 || s.IndexOf("政变") >= 0 ||
+                s.IndexOf("夺") >= 0) return 1;
+            if (s.IndexOf("施法") >= 0 || s.IndexOf("法术") >= 0 || s.IndexOf("召唤") >= 0 || s.IndexOf("护盾") >= 0 ||
+                s.IndexOf("术") >= 0 || s.IndexOf("咒") >= 0 || s.IndexOf("仪式") >= 0) return 2;
+            if (s.IndexOf("书") >= 0 || s.IndexOf("著") >= 0 || s.IndexOf("诗") >= 0 || s.IndexOf("研究") >= 0 ||
+                s.IndexOf("学") >= 0) return 3;
+            return 4;
+        }
+        static int WuPlotEnd(Chronicler.PlotRec r) { return r.state == 1 ? 1 : r.state == 2 ? 2 : 3; }
+        // 百年分段（2026-12-22）：同世界史，按起年（无起年取讫年）归入 X00–X99；年份全无的返回 -1（不进百年栏，只在「全部」里见）
+        static int WuCenturyOf(int y) { return y < 0 ? -1 : (y / 100) * 100; }
+        static int WuPlotCentury(Chronicler.PlotRec r) { return WuCenturyOf(r.sy >= 0 ? r.sy : r.ey); }
+        static int WuWarCentury(Chronicler.WarRec r) { return WuCenturyOf(r.sy >= 0 ? r.sy : r.ey); }
+        static string WuCenturyLabel(int b) { return "第 " + b.ToString("N0") + "–" + (b + 99).ToString("N0") + " 年"; }
+        /// <summary>百年栏宽度：中文按老尺寸（132 或字号×9），外语的「Years 600–699 / Годы …」更宽，按最长一条量出来（2026-12-22 修 EN 下被切尾）。</summary>
+        float CenturyColW(List<int> cents, float minW)
+        {
+            float w = Mathf.Max(minW, _fs * 9f);
+            float need = TextW(_navOn, I18n.T("▸ 全 部")) + 28f;
+            for (int i = 0; i < cents.Count; i++)
+            {
+                float n = TextW(_navOn, I18n.T("▸ " + WuCenturyLabel(cents[i]))) + 28f;
+                if (n > need) need = n;
+            }
+            return Mathf.Max(w, need);
+        }
+        static bool WuPlotPass(Chronicler.PlotRec r, int cat, int end, int cen)
+        {
+            if (cen >= 0 && WuPlotCentury(r) != cen) return false;
+            if (cat != 0 && WuPlotCat(r) != cat) return false;
+            if (end != 0 && WuPlotEnd(r) != end) return false;
+            return true;
+        }
+        static int WuWarStIdx(Chronicler.WarRec r) { return r.sy < 0 ? 3 : (r.ended ? 1 : 2); }
+        static int WuWarKindIdx(Chronicler.WarRec r) { return r.b == "世间" ? 2 : 1; }
+        static bool WuWarPass(Chronicler.WarRec r, int st, int kind, int cen)
+        {
+            if (cen >= 0 && WuWarCentury(r) != cen) return false;
+            if (st != 0 && WuWarStIdx(r) != st) return false;
+            if (kind != 0 && WuWarKindIdx(r) != kind) return false;
+            return true;
+        }
+        void SetWuCentury(int c)
+        {
+            if (_wuCentury == c) return;
+            _wuCentury = c;
+            _wuSel = "";
+            _scrollBody = Vector2.zero;
+        }
+
+        /// <summary>一行单选 chips（带计数、按可用宽度自动换行，样式同人物志栏目片）。返回被点的下标，没点返回 -1。counts[0] 为「全部」。</summary>
+        int WuChips(int cur, string[] labels, int[] counts, float avail)
+        {
+            int pick = -1;
+            GUILayout.BeginHorizontal();
+            float hx = 0f;
+            for (int i = 0; i < labels.Length; i++)
+            {
+                if (i > 0 && counts[i] <= 0) continue;   // 空类不外露，免得多出一排没用的片
+                string lbl = labels[i] + " " + counts[i].ToString("N0");
+                float w = TextW(_chip, I18n.T(lbl)) + 22f;
+                if (hx > 0f && hx + w > avail) { GUILayout.EndHorizontal(); GUILayout.BeginHorizontal(); hx = 0f; }
+                if (L.Button(lbl, cur == i ? _subOn : _chip, GUILayout.Height(RowH(7)), GUILayout.Width(w))) pick = i;
+                GUILayout.Space(4f); hx += w + 4f;
+            }
+            GUILayout.EndHorizontal();
+            return pick;
+        }
+
+        void DrawWuZhan(float rightW)
+        {
+            List<Chronicler.PlotRec> plots = Chronicler.PlotRecs;
+            List<Chronicler.WarRec> wars = Chronicler.WarRecs;
+
+            // 两个页签：计划与阴谋 / 战争
+            GUILayout.BeginHorizontal();
+            string tp = I18n.T("计划与阴谋") + "　" + plots.Count.ToString("N0");
+            float wp = Mathf.Max(_fs * 7f, TextW(_subOn, "▸ " + tp) + 26f);
+            if (L.Button((_wuTab == 0 ? "▸ " : "") + tp, _wuTab == 0 ? _subOn : _subOff,
+                         GUILayout.Height(RowH(8)), GUILayout.Width(wp)))
+            { _wuTab = 0; _wuSel = ""; _scrollBody = Vector2.zero; }
+            GUILayout.Space(4);
+            string tw = I18n.T("战 争") + "　" + wars.Count.ToString("N0");
+            float ww = Mathf.Max(_fs * 5f, TextW(_subOn, "▸ " + tw) + 26f);
+            if (L.Button((_wuTab == 1 ? "▸ " : "") + tw, _wuTab == 1 ? _subOn : _subOff,
+                         GUILayout.Height(RowH(8)), GUILayout.Width(ww)))
+            { _wuTab = 1; _wuSel = ""; _scrollBody = Vector2.zero; }
+            GUILayout.EndHorizontal();
+
+            // 诊断自测：自动打开第一条（放在开滚动视图之前，免得半路 return 破坏 IMGUI 的 Begin/End 配对）
+            if (_diagTab && _diagWuOpen && !_diagWuDone && _wuSel == "")
+            {
+                if (_wuTab == 0)
+                {
+                    for (int i = 0; i < plots.Count; i++)
+                        if (WuPlotPass(plots[i], _wuCat, _wuEnd, _wuCentury)) { _wuSel = plots[i].Sig(); _diagWuDone = true; return; }
+                }
+                else
+                {
+                    for (int i = 0; i < wars.Count; i++)
+                        if (WuWarPass(wars[i], _wuWSt, _wuWKind, _wuCentury)) { _wuSel = wars[i].Sig(); _diagWuDone = true; return; }
+                }
+            }
+
+            // 详情：整栏一个滚动视图（不带百年栏；返回后筛选还在）
+            if (_wuSel.Length > 0)
+            {
+                if (_wuTab == 0)
+                {
+                    Chronicler.PlotRec cur = null;
+                    for (int i = 0; i < plots.Count; i++) if (plots[i].Sig() == _wuSel) { cur = plots[i]; break; }
+                    if (cur != null)
+                    {
+                        _scrollBody = GUILayout.BeginScrollView(_scrollBody, false, true,
+                            GUIStyle.none, GUI.skin.verticalScrollbar, GUIStyle.none, GUILayout.ExpandHeight(true));
+                        GUILayout.Space(4);
+                        DrawPlotRec(cur);
+                        GUILayout.EndScrollView();
+                        return;
+                    }
+                }
+                else
+                {
+                    Chronicler.WarRec cur = null;
+                    for (int i = 0; i < wars.Count; i++) if (wars[i].Sig() == _wuSel) { cur = wars[i]; break; }
+                    if (cur != null)
+                    {
+                        _scrollBody = GUILayout.BeginScrollView(_scrollBody, false, true,
+                            GUIStyle.none, GUI.skin.verticalScrollbar, GUIStyle.none, GUILayout.ExpandHeight(true));
+                        GUILayout.Space(4);
+                        DrawWarRec(cur);
+                        GUILayout.EndScrollView();
+                        return;
+                    }
+                }
+                _wuSel = "";
+            }
+
+            if (_wuTab == 0 && plots.Count == 0) { GUILayout.Space(6); L.Label("此档尚无计划与阴谋的记录。", _meta); return; }
+            if (_wuTab == 1 && wars.Count == 0) { GUILayout.Space(6); L.Label("此档尚无战争的记录。", _meta); return; }
+
+            // 百年栏（2026-12-22）：照世界史左栏的样式与宽高——「全部」+ 当前页签里有记录的百年
+            List<int> cents = new List<int>();
+            if (_wuTab == 0)
+            {
+                for (int i = 0; i < plots.Count; i++) { int b = WuPlotCentury(plots[i]); if (b >= 0 && !cents.Contains(b)) cents.Add(b); }
+            }
+            else
+            {
+                for (int i = 0; i < wars.Count; i++) { int b = WuWarCentury(wars[i]); if (b >= 0 && !cents.Contains(b)) cents.Add(b); }
+            }
+            cents.Sort();
+            if (_wuCentury >= 0 && !cents.Contains(_wuCentury)) _wuCentury = -1;
+
+            float cenW = CenturyColW(cents, 132f);
+            GUILayout.Space(4);
+            GUILayout.BeginHorizontal();
+
+            GUILayout.BeginVertical(GUILayout.Width(cenW));
+            _wuScrollCen = GUILayout.BeginScrollView(_wuScrollCen, GUILayout.ExpandHeight(true));
+            if (L.Button(_wuCentury < 0 ? "▸ 全 部" : "全 部", _wuCentury < 0 ? _navOn : _navOff,
+                         GUILayout.Height(RowH(10)), GUILayout.Width(cenW - 18f)))
+                SetWuCentury(-1);
+            for (int i = 0; i < cents.Count; i++)
+            {
+                int b = cents[i];
+                bool on = _wuCentury == b;
+                if (L.Button((on ? "▸ " : "") + WuCenturyLabel(b), on ? _navOn : _navOff,
+                             GUILayout.Height(RowH(10)), GUILayout.Width(cenW - 18f)))
+                    SetWuCentury(b);
+            }
+            GUILayout.EndScrollView();
+            GUILayout.EndVertical();
+
+            // 右栏：筛选片固定在上、列表自己滚动；百年筛选与 chips 取交集（计数在百年筛后的子集上算）
+            float colW = Mathf.Max(180f, rightW - cenW - 4f);
+            float avail = Mathf.Max(160f, colW - 26f);
+            GUILayout.BeginVertical(GUILayout.Width(colW));
+            GUILayout.Space(6);
+
+            if (_wuTab == 0)
+            {
+                int[] catAll = new int[5], endAll = new int[4];
+                for (int i = 0; i < plots.Count; i++)
+                {
+                    if (_wuCentury >= 0 && WuPlotCentury(plots[i]) != _wuCentury) continue;
+                    catAll[WuPlotCat(plots[i])]++; endAll[WuPlotEnd(plots[i])]++;
+                }
+                if (_wuCat != 0 && catAll[_wuCat] == 0) _wuCat = 0;
+                if (_wuEnd != 0 && endAll[_wuEnd] == 0) _wuEnd = 0;
+                int[] catCnt = new int[5], endCnt = new int[4];
+                for (int i = 0; i < plots.Count; i++)
+                {
+                    if (_wuCentury >= 0 && WuPlotCentury(plots[i]) != _wuCentury) continue;
+                    int c = WuPlotCat(plots[i]), e = WuPlotEnd(plots[i]);
+                    if (_wuEnd == 0 || e == _wuEnd) catCnt[c]++;
+                    if (_wuCat == 0 || c == _wuCat) endCnt[e]++;
+                }
+                catCnt[0] = 0; endCnt[0] = 0;
+                for (int k = 1; k < 5; k++) catCnt[0] += catCnt[k];
+                for (int k = 1; k < 4; k++) endCnt[0] += endCnt[k];
+
+                int pc = WuChips(_wuCat, WuPlotCatLbls, catCnt, avail);
+                if (pc >= 0) { _wuCat = pc; _wuSel = ""; _scrollBody = Vector2.zero; }
+                GUILayout.Space(3);
+                int pe = WuChips(_wuEnd, WuPlotEndLbls, endCnt, avail);
+                if (pe >= 0) { _wuEnd = pe; _wuSel = ""; _scrollBody = Vector2.zero; }
+                GUILayout.Space(4);
+
+                _scrollBody = GUILayout.BeginScrollView(_scrollBody, false, true,
+                    GUIStyle.none, GUI.skin.verticalScrollbar, GUIStyle.none, GUILayout.ExpandHeight(true));
+                int shown = 0;
+                for (int i = 0; i < plots.Count; i++)
+                {
+                    Chronicler.PlotRec r = plots[i];
+                    if (!WuPlotPass(r, _wuCat, _wuEnd, _wuCentury)) continue;
+                    shown++;
+                    string txt = WuPlotTitle(r) + "　　" + WuPlotSpan(r);
+                    if (L.Button(txt, r.state == 2 ? _cardDim : _card))
+                    { _wuSel = r.Sig(); _scrollBody = Vector2.zero; break; }
+                }
+                if (shown == 0) L.Label("此分类下暂无记录。", _meta);
+                GUILayout.EndScrollView();
+            }
+            else
+            {
+                int[] stAll = new int[4], kdAll = new int[3];
+                for (int i = 0; i < wars.Count; i++)
+                {
+                    if (_wuCentury >= 0 && WuWarCentury(wars[i]) != _wuCentury) continue;
+                    stAll[WuWarStIdx(wars[i])]++; kdAll[WuWarKindIdx(wars[i])]++;
+                }
+                if (_wuWSt != 0 && stAll[_wuWSt] == 0) _wuWSt = 0;
+                if (_wuWKind != 0 && kdAll[_wuWKind] == 0) _wuWKind = 0;
+                int[] stCnt = new int[4], kdCnt = new int[3];
+                for (int i = 0; i < wars.Count; i++)
+                {
+                    if (_wuCentury >= 0 && WuWarCentury(wars[i]) != _wuCentury) continue;
+                    int s = WuWarStIdx(wars[i]), k = WuWarKindIdx(wars[i]);
+                    if (_wuWKind == 0 || k == _wuWKind) stCnt[s]++;
+                    if (_wuWSt == 0 || s == _wuWSt) kdCnt[k]++;
+                }
+                stCnt[0] = 0; kdCnt[0] = 0;
+                for (int k = 1; k < 4; k++) stCnt[0] += stCnt[k];
+                for (int k = 1; k < 3; k++) kdCnt[0] += kdCnt[k];
+
+                int ps = WuChips(_wuWSt, WuWarStLbls, stCnt, avail);
+                if (ps >= 0) { _wuWSt = ps; _wuSel = ""; _scrollBody = Vector2.zero; }
+                GUILayout.Space(3);
+                int pk = WuChips(_wuWKind, WuWarKindLbls, kdCnt, avail);
+                if (pk >= 0) { _wuWKind = pk; _wuSel = ""; _scrollBody = Vector2.zero; }
+                GUILayout.Space(4);
+
+                _scrollBody = GUILayout.BeginScrollView(_scrollBody, false, true,
+                    GUIStyle.none, GUI.skin.verticalScrollbar, GUIStyle.none, GUILayout.ExpandHeight(true));
+                int shown = 0;
+                for (int i = 0; i < wars.Count; i++)
+                {
+                    Chronicler.WarRec r = wars[i];
+                    if (!WuWarPass(r, _wuWSt, _wuWKind, _wuCentury)) continue;
+                    shown++;
+                    string txt = WuWarTitle(r) + "　　" + WuWarSpan(r);
+                    if (L.Button(txt, _card))
+                    { _wuSel = r.Sig(); _scrollBody = Vector2.zero; break; }
+                }
+                if (shown == 0) L.Label("此分类下暂无记录。", _meta);
+                GUILayout.EndScrollView();
+            }
+            GUILayout.EndVertical();
+            GUILayout.EndHorizontal();
+        }
+
+        void DrawPlotRec(Chronicler.PlotRec r)
+        {
+            GUILayout.BeginHorizontal();
+            if (L.Button("← 目录", _chip, GUILayout.Height(RowH(8)), GUILayout.Width(_fs * 4.4f)))
+            { _wuSel = ""; _scrollBody = Vector2.zero; return; }
+            GUILayout.Space(4);
+            L.Label("《谋 略》", _title, GUILayout.ExpandWidth(false));
+            GUILayout.FlexibleSpace();
+            GUILayout.EndHorizontal();
+
+            string head = "阴谋 · " + WuPlotState(r);
+            int a0 = r.sy >= 0 ? r.sy : r.ey, a1 = r.ey >= 0 ? r.ey : r.sy;
+            if (a0 >= 0 && a1 >= 0)
+                head += a0 == a1 ? " · 第 " + a0.ToString("N0") + " 年" : " · 第 " + a0.ToString("N0") + "–" + a1.ToString("N0") + " 年";
+            L.Label(head, _meta);
+            L.Label("「" + Or(r.pname, "未载名目") + "」" + (string.IsNullOrEmpty(r.target) ? "" : "　所图在 " + r.target), _h2);
+
+            GazeSection("始末");
+            GazeKV("谋划者", Or(r.who, "—"));
+            GazeKV("所图", Or(r.pname, "—"));
+            if (!string.IsNullOrEmpty(r.target)) GazeKV("目标", r.target);
+            GazeKV("起意", r.sy >= 0 ? WuYm(r.sy, r.sm) : "史册未载");
+            GazeKV("了结", r.ey >= 0 ? WuYm(r.ey, r.em) : "未竟（未见了结）");
+            GazeKV("结局", WuPlotState(r));
+            GazeKV("历时", WuYears(r.sy, r.ey));
+            if (r.times > 1) GazeKV("次数", WuPlotTally(r, true));
+
+            List<Registry.Row> rel = new List<Registry.Row>();
+            WuEidRows(r.evs, rel);
+            if (rel.Count > 0)
+            {
+                GazeSection("相关");
+                if (WuRelButtons(rel)) return;
+            }
+
+            GazeSection("纪事（" + r.evs.Count + " 条）");
+            WuEntryLines(r.evs);
+        }
+
+        void DrawWarRec(Chronicler.WarRec r)
+        {
+            GUILayout.BeginHorizontal();
+            if (L.Button("← 目录", _chip, GUILayout.Height(RowH(8)), GUILayout.Width(_fs * 4.4f)))
+            { _wuSel = ""; _scrollBody = Vector2.zero; return; }
+            GUILayout.Space(4);
+            L.Label("《战 事》", _title, GUILayout.ExpandWidth(false));
+            GUILayout.FlexibleSpace();
+            GUILayout.EndHorizontal();
+
+            string head = "战争 · " + (r.ended ? "和议" : "未和");
+            int a0 = r.sy >= 0 ? r.sy : r.ey, a1 = r.ey >= 0 ? r.ey : r.sy;
+            if (a0 >= 0 && a1 >= 0)
+                head += a0 == a1 ? " · 第 " + a0.ToString("N0") + " 年" : " · 第 " + a0.ToString("N0") + "–" + a1.ToString("N0") + " 年";
+            L.Label(head, _meta);
+            L.Label(WuWarTitle(r), _h2);
+
+            GazeSection("始末");
+            bool zh = I18n.Current == I18n.Lang.Zh;
+            string duel = r.b == "世间" ? (zh ? "　向世间宣战" : " — " + I18n.T("向世间宣战"))
+                        : string.IsNullOrEmpty(r.b) ? ""
+                        : (zh ? "　与　" + r.b : (I18n.Current == I18n.Lang.Ru ? " против " : " vs ") + r.b);
+            GazeKV("双方", Or(r.a, "—") + duel);
+            GazeKV("战起", r.sy >= 0 ? WuYm(r.sy, r.sm) : "史册未载");
+            GazeKV("和议", r.ended ? WuYm(r.ey, r.em) : "未和（史册未载）");
+            GazeKV("历时", r.ended ? WuYears(r.sy, r.ey) : "—");
+
+            List<Registry.Row> rel = new List<Registry.Row>();
+            WuEidRows(r.evs, rel);
+            Registry.Row ka = WuFindKingdom(r.a);
+            if (ka != null && !rel.Contains(ka)) rel.Add(ka);
+            Registry.Row kb = WuFindKingdom(r.b);
+            if (kb != null && !rel.Contains(kb)) rel.Add(kb);
+            if (rel.Count > 0)
+            {
+                GazeSection("相关");
+                if (WuRelButtons(rel)) return;
+            }
+
+            GazeSection("纪事（" + r.evs.Count + " 条）");
+            WuEntryLines(r.evs);
+        }
+
+        // ---------- 王国志 · 国史提要（2026-12-21 加） ----------
+        // 另一方 AI 给的「王国史大纲」里，WorldBox 跑得出来、本档抄得到的只有这几样：
+        //   一 地理与起源 → 始祖物种 / 主要物种、立国日期、都邑
+        //   二 建国 → 开国君主（新档才记得到）、国号、王室氏族
+        //   六 兴衰 → 极盛（城/民峰值与年份）、疆域格数、亡年/末王（页尾）、战事与和议
+        //   五 信仰文化 → 国教/文化/语言 及各自的教义/习俗（群体档案 traits）
+        // 大纲里「继承法、官制、律法、赋税细则、社会阶层、物价、传说与史料考辨」游戏没有数据，不编。
+        static readonly Regex RxFd = new Regex("(-?\\d+)\\s*年\\s*(\\d+)\\s*月\\s*(\\d+)\\s*日");
+        static readonly Regex RxFdY = new Regex("(-?\\d+)\\s*年");
+
+        static string FdYearText(string fd)
+        {
+            if (string.IsNullOrEmpty(fd)) return "";
+            Match m = RxFd.Match(fd);
+            if (m.Success) return "第 " + m.Groups[1].Value + " 年 " + m.Groups[2].Value + " 月 " + m.Groups[3].Value + " 日";
+            return fd;
+        }
+
+        static int FdYear(string fd)
+        {
+            if (string.IsNullOrEmpty(fd)) return -1;
+            Match m = RxFdY.Match(fd);
+            int y;
+            return m.Success && int.TryParse(m.Groups[1].Value.Replace(",", ""), out y) ? y : -1;
+        }
+
+        static string JoinFirst(List<string> xs, int max)
+        {
+            if (xs == null || xs.Count == 0) return "";
+            int n = Math.Min(xs.Count, max);
+            string s = "";
+            for (int i = 0; i < n; i++) { if (i > 0) s += "、"; s += xs[i]; }
+            if (xs.Count > n) s += " 等";
+            return s;
+        }
+
+        static string TrimTraits(string tr)
+        {
+            return tr == null ? "" : tr.TrimEnd('，', ',', '、', ' ', ';', '；');
+        }
+
+        // 群体档案里的一串内容（教义/血脉/习俗）接到「国教 X」后面：有则「：A、B。」无则「。」
+        static string WithTraits(string tr)
+        {
+            tr = TrimTraits(tr);
+            return tr.Length > 0 ? "：" + tr + "。" : "。";
+        }
+
+        // 王国的国教/文化 名字 → 群体档案里的「内容」（教义/习俗）。找不到返回空。
+        static string GroupTraitsByName(string sub, string name)
+        {
+            if (string.IsNullOrEmpty(name)) return "";
+            List<Registry.Row> gs = Registry.Rows(Registry.KindGroup, sub, -1);
+            for (int i = 0; i < gs.Count; i++)
+                if (gs[i].name == name) return gs[i].Get("traits");
+            return "";
+        }
+
+        // 此国的城邑：城档案里 `kid`（属国 id，新档）或 `owner`/`owners`（归属名，旧档）对得上的。
+        static List<Registry.Row> KingdomCities(Registry.Row r)
+        {
+            List<Registry.Row> res = new List<Registry.Row>();
+            if (r == null) return res;
+            string kid = r.id.StartsWith("K:", StringComparison.Ordinal) ? r.id.Substring(2) : "";
+            List<Registry.Row> all = Registry.Rows(Registry.KindCity, "", -1);
+            for (int i = 0; i < all.Count; i++)
+            {
+                Registry.Row c = all[i];
+                if (kid.Length > 0 && c.Get("kid") == kid) { res.Add(c); continue; }
+                string ow = c.Get("owner");
+                if (ow.Length == 0) continue;
+                if (ow == r.name || r.alias.Contains(ow)) { res.Add(c); continue; }
+                string ows = c.Get("owners");
+                if (ows.Length > 0 && !string.IsNullOrEmpty(r.name) && ows.IndexOf(r.name, StringComparison.Ordinal) >= 0) res.Add(c);
+            }
+            return res;
+        }
+
+        List<string> KingdomDigest(Registry.Row r)
+        {
+            List<string> lines = new List<string>();
+            bool gone = r.state == Registry.StateGone;
+            string name = Or(r.name, "(无名)");
+            string race = r.Get("orig"); if (race.Length == 0) race = r.Get("sp");
+            string sp2 = r.Get("sp");
+            string cap = r.Get("capital");
+            string fd = r.Get("fd");
+            string founder = r.Get("founder");
+            if (founder.Length == 0)
+            {
+                // 旧档建行时没记开国之君：退而用世系里见载的第一位王，并说明是「见载首王」。
+                List<string> kl = Chronicler.KingLine(r.id.StartsWith("K:", StringComparison.Ordinal) ? r.id.Substring(2) : "");
+                if (kl.Count > 0)
+                {
+                    string f0 = kl[0];
+                    int sp0 = f0.IndexOf('　');
+                    founder = (sp0 > 0 ? f0.Substring(0, sp0) : f0) + "（见载首王）";
+                }
+            }
+
+            // 一、族属与立国
+            string s1 = name + "者，" + (race.Length > 0 ? race + "之邦" : "一方之邦");
+            if (fd.Length > 0) s1 += "，" + FdYearText(fd) + "立国";
+            if (founder.Length > 0) s1 += "，开国君主 " + founder;
+            if (cap.Length > 0) s1 += "，定都 " + cap;
+            if (race.Length > 0 && sp2.Length > 0 && sp2 != race) s1 += "；今其民多 " + sp2;
+            s1 += "。";
+            lines.Add(s1);
+
+            // 二、国祚（存续者写在这里；已亡者页尾自有收尾段，不重说）
+            if (!gone)
+            {
+                List<string> ks = new List<string>();
+                int fy = FdYear(fd), age = r.Num("age", -1);
+                int span = fy >= 0 && GameBridge.Year >= fy ? GameBridge.Year - fy : (age >= 0 ? age : Registry.Span(r));
+                if (span > 0) ks.Add("立国至今 " + span.ToString("N0") + " 年");
+                int kings = r.Num("kings", -1);
+                if (kings > 0) ks.Add("历 " + kings.ToString("N0") + " 王");
+                string k = r.Get("king");
+                if (k.Length > 0) ks.Add("今王 " + k);
+                if (ks.Count > 0) lines.Add(string.Join("，", ks.ToArray()) + "。");
+            }
+
+            // 六、极盛：峰值与年份（pky_* 本轮起记；旧档只有峰值无年份）
+            int pc = r.PeakNum("cities", -1), pp = r.PeakNum("pop", -1);
+            int pcy = r.Num("pky_cities", -1), ppy = r.Num("pky_pop", -1);
+            if (pc > 0 || pp > 0)
+            {
+                List<string> pk = new List<string>();
+                if (pc > 0) pk.Add("辖城 " + pc.ToString("N0") + " 座" + (pcy >= 0 ? "（第 " + pcy.ToString("N0") + " 年）" : ""));
+                if (pp > 0) pk.Add("民 " + pp.ToString("N0") + " 口" + (ppy >= 0 ? "（第 " + ppy.ToString("N0") + " 年）" : ""));
+                string s3 = "极盛时" + string.Join("、", pk.ToArray());
+                int pz = r.Num("zones", -1);
+                if (pz > 0) s3 += "；" + (gone ? "亡时" : "今") + "疆域 " + (pz * 64L).ToString("N0") + " 格";
+                lines.Add(s3 + "。");
+            }
+
+            // 三、军旅：该国名下的军队（军队档案记了属国与将/历任将）
+            List<Registry.Row> armys = Registry.Rows(Registry.KindGroup, "army", -1);
+            List<string> aNames = new List<string>();
+            for (int i = 0; i < armys.Count; i++)
+            {
+                string ak = armys[i].Get("kingdom");
+                if (ak.Length == 0) continue;
+                if (ak == r.name || r.alias.Contains(ak)) aNames.Add(armys[i].name);
+            }
+            if (aNames.Count > 0)
+                lines.Add("兵制：尝见 " + aNames.Count.ToString("N0") + " 军（" + JoinFirst(aNames, 4) + "）。");
+
+            // 五、政俗·文教：王国性格（税制等）+ 王室氏族/国教/文化/语言 及各自档里的内容（血脉/教义/习俗/文风）
+            string tr = r.Get("traits");
+            string clan = r.Get("clan"), rel = r.Get("religion"), cul = r.Get("culture"), lang = r.Get("language");
+            if (tr.Length > 0) lines.Add("治国之俗：" + TrimTraits(tr) + "。");
+            if (clan.Length > 0) lines.Add("王室 " + clan + " 氏" + WithTraits(GroupTraitsByName("clan", clan)));
+            if (rel.Length > 0) lines.Add("国教 " + rel + WithTraits(GroupTraitsByName("religion", rel)));
+            if (cul.Length > 0) lines.Add("文教 " + cul + WithTraits(GroupTraitsByName("culture", cul)));
+            if (lang.Length > 0) lines.Add("语言 " + lang + WithTraits(GroupTraitsByName("language", lang)));
+
+            // 四、邦交：战事与和议（eid 认领或名字快照认领，见 WarEntriesOf）
+            List<Chronicler.Entry> wars = Chronicler.WarEntriesOf(r);
+            if (wars.Count > 0)
+            {
+                int ws = 0, we = 0;
+                List<string> foes = new List<string>();
+                for (int i = 0; i < wars.Count; i++)
+                {
+                    Chronicler.Entry e = wars[i];
+                    if (e.id == "war_start") ws++; else we++;
+                    string opp = Chronicler.OpponentOf(e, r);
+                    if (opp.Length > 0 && opp != "世间" && !foes.Contains(opp)) foes.Add(opp);
+                }
+                string s4 = "史载战事 " + ws + " 起、和议 " + we + " 次";
+                if (foes.Count > 0) s4 += "，曾与 " + JoinFirst(foes, 8) + " 交兵";
+                lines.Add(s4 + "。");
+            }
+            return lines;
+        }
+
+        // ---------- 群体志 · 纪略 与分节（2026-12-21 加） ----------
+        // 王国志照大纲补齐之后，群体六类（氏族/宗教/文化/语言/军队/联盟）相应补：
+        //   纪略 GroupDigest —— 始立与创者 / 教义·习俗·文法·血脉 / 盛衰（峰值带年份）/ 典籍 / 奉行之国 / 历任将 / 盟约列国
+        //   分节 —— 军队「历任将」（caps 逐任）；宗教/文化/语言/氏族「奉行之国」（由王国快照反查，含已亡国）
+        // 不编没有的东西：教派冲突、教会权力、祭司阶层之类游戏里无数据。
+        static string PatronTitle(string sub)
+        {
+            if (sub == "religion") return "奉为国教之国";
+            if (sub == "culture") return "奉行此文化之国";
+            if (sub == "language") return "通行此语之国";
+            if (sub == "clan") return "以此为王室之国";
+            return "相关王国";
+        }
+
+        // 哪些王国把它当国教 / 官方文化 / 官方语言 / 王室氏族：扫王国快照（含已亡，亡国留的是末帧）。
+        static List<Registry.Row> GroupPatrons(Registry.Row r)
+        {
+            List<Registry.Row> res = new List<Registry.Row>();
+            if (r == null || r.kind != Registry.KindGroup) return res;
+            string field = r.sub == "religion" ? "religion" : r.sub == "culture" ? "culture" :
+                           r.sub == "language" ? "language" : r.sub == "clan" ? "clan" : "";
+            if (field.Length == 0) return res;
+            List<Registry.Row> ks = Registry.Rows(Registry.KindKingdom, "", -1);
+            for (int i = 0; i < ks.Count; i++)
+            {
+                Registry.Row k = ks[i];
+                string v = k.Get(field);
+                if (v.Length == 0) continue;
+                if (v == r.name || r.alias.Contains(v)) res.Add(k);
+            }
+            return res;
+        }
+
+        // 军队档案的 caps：「155 Fona、158 Eshil、…」（年份 + 将名，按任次先后）→ 「第 155 年　Fona」。
+        static List<string> ArmyCaptainLines(Registry.Row r)
+        {
+            List<string> res = new List<string>();
+            if (r == null) return res;
+            string caps = r.Get("caps");
+            if (string.IsNullOrEmpty(caps)) return res;
+            string[] parts = caps.Split('、');
+            for (int i = 0; i < parts.Length; i++)
+            {
+                string p = parts[i].Trim();
+                if (p.Length == 0) continue;
+                int sp = p.IndexOf(' ');
+                if (sp <= 0) continue;
+                string y = p.Substring(0, sp).Trim(), nm = p.Substring(sp + 1).Trim();
+                if (nm.Length == 0) continue;
+                int yy;
+                res.Add(int.TryParse(y, out yy) ? "第 " + yy.ToString("N0") + " 年　" + nm : nm);
+            }
+            return res;
+        }
+
+        static string PeakYearNote(Registry.Row r, string key)
+        {
+            int y = r.Num("pky_" + key, -1);
+            return y >= 0 ? "（第 " + y.ToString("N0") + " 年）" : "";
+        }
+
+        List<string> GroupDigest(Registry.Row r)
+        {
+            List<string> lines = new List<string>();
+            if (r == null || r.kind != Registry.KindGroup) return lines;
+            string name = Or(r.name, "(无名)");
+            bool gone = r.state == Registry.StateGone;
+            string sub = r.sub ?? "";
+            string sp = r.Get("sp");
+            string fd = r.Get("fd");
+            string creator = r.Get("creator"), ccity = r.Get("ccity"), ckingdom = r.Get("ckingdom");
+            string tr = TrimTraits(r.Get("traits"));
+
+            if (sub == "religion" || sub == "culture" || sub == "language" || sub == "clan")
+            {
+                // 一、立世：名 + 族属 + 立年 + 创者 + 创地
+                string unit = sub == "religion" ? "教" : sub == "culture" ? "文化" : sub == "language" ? "语" : "氏";
+                string s = name + " " + unit;
+                if (sp.Length > 0) s += sub == "culture" ? "，源出" + sp : "，" + sp + "之" + unit;
+                string place = ccity.Length > 0 && ckingdom.Length > 0 && ccity != ckingdom ? ccity + "（" + ckingdom + "）"
+                             : ccity.Length > 0 ? ccity : ckingdom;
+                if (sub == "clan")
+                {
+                    if (fd.Length > 0) s += "，立于" + FdYearText(fd);
+                    if (creator.Length > 0) s += "，始祖 " + creator;
+                    if (place.Length > 0) s += "，出于 " + place;
+                }
+                else
+                {
+                    if (fd.Length > 0) s += "，肇于" + FdYearText(fd);
+                    if (creator.Length > 0) s += "，" + creator + (sub == "language" ? " 造之" : " 创之");
+                    if (place.Length > 0)
+                        s += (sub == "religion" ? "，始传于 " : sub == "language" ? "，始用于 " : "，始行于 ") + place;
+                }
+                lines.Add(s + "。");
+
+                // 二、内容：教义 / 习俗 / 文法 / 血脉
+                if (tr.Length > 0)
+                    lines.Add((sub == "religion" ? "教义" : sub == "culture" ? "习俗" : sub == "language" ? "文法" : "血脉") + "：" + tr + "。");
+
+                // 三、盛衰：峰值带年份 + 末态人数（语言取游戏自己的「言者」数 speakers，其余取 sampled members）
+                string who = sub == "religion" ? "信众" : sub == "culture" ? "族众" : sub == "language" ? "言者" : "人丁";
+                string mkey = sub == "language" && (r.PeakNum("speakers", -1) >= 0 || r.Num("speakers", -1) >= 0) ? "speakers" : "members";
+                int peak = r.PeakNum(mkey, -1), cur = r.Num(mkey, -1);
+                if (peak > 0 || cur >= 0)
+                {
+                    string s3 = "";
+                    if (peak > 0) s3 = "极盛时" + who + " " + peak.ToString("N0") + " 人" + PeakYearNote(r, mkey);
+                    if (cur >= 0 && (cur != peak || gone || s3.Length == 0))
+                        s3 += (s3.Length > 0 ? "；" : "") + (gone ? "至消散时 " : "今存 ") + cur.ToString("N0") + " 人";
+                    if (s3.Length > 0) lines.Add(s3 + "。");
+                }
+
+                // 四、典籍
+                int books = r.Num("books", -1);
+                if (books > 0) lines.Add("典籍 " + books.ToString("N0") + " 部。");
+
+                // 五、奉行之国（王国快照反查）
+                List<Registry.Row> patrons = GroupPatrons(r);
+                if (patrons.Count > 0)
+                {
+                    List<string> pn = new List<string>();
+                    for (int i = 0; i < patrons.Count; i++) pn.Add(Or(patrons[i].name, "(无名)"));
+                    string verb = sub == "religion" ? "史载奉为国教之国：" : sub == "culture" ? "史载奉行此文化之国：" :
+                                  sub == "language" ? "史载通行此语之国：" : "史载以此为王室之国：";
+                    lines.Add(verb + JoinFirst(pn, 8) + "。");
+                }
+            }
+            else if (sub == "army")
+            {
+                string kd = r.Get("kingdom"), cy = r.Get("ccity");
+                string s = name + " 军";
+                if (kd.Length > 0) s += "，属 " + kd;
+                if (cy.Length > 0) s += "，驻 " + cy;
+                lines.Add(s + "。");
+
+                List<string> cs = ArmyCaptainLines(r);
+                if (cs.Count > 0)
+                {
+                    string first = cs[0];
+                    int sp0 = first.IndexOf('　');
+                    if (sp0 > 0) first = first.Substring(sp0 + 1);
+                    string last = cs[cs.Count - 1];
+                    int sp1 = last.IndexOf('　');
+                    if (sp1 > 0) last = last.Substring(sp1 + 1);
+                    string s2 = "历任将 " + cs.Count.ToString("N0") + " 任，首任 " + first;
+                    if (last != first) s2 += "，末任 " + last;
+                    lines.Add(s2 + "。");
+                }
+
+                List<Chronicler.Entry> ge = Chronicler.GroupEntriesOf(r);
+                int fy = -1;
+                for (int i = 0; i < ge.Count; i++) if (ge[i].id == "army_new") { fy = ge[i].year; break; }
+                if (fy >= 0) lines.Add("编于第 " + fy.ToString("N0") + " 年。");
+            }
+            else if (sub == "alliance")
+            {
+                string motto = TrimTraits(r.Get("motto"));
+                List<Chronicler.Entry> ge = Chronicler.GroupEntriesOf(r);
+                int fy = -1, joins = 0, leaves = 0, mott = 0;
+                for (int i = 0; i < ge.Count; i++)
+                {
+                    Chronicler.Entry e = ge[i];
+                    if (e.id == "alliance_new") { if (fy < 0) fy = e.year; }
+                    else if (e.id == "alliance_join") joins++;
+                    else if (e.id == "alliance_leave") leaves++;
+                    else if (e.id == "alliance_motto") mott++;
+                }
+                string s = name + " 盟";
+                if (fy >= 0) s += "，第 " + fy.ToString("N0") + " 年立盟";
+                if (motto.Length > 0) s += "，盟约：「" + motto + "」";
+                lines.Add(s + "。");
+
+                string mem = r.Get("mem");
+                if (mem.Length > 0)
+                {
+                    List<string> ml = new List<string>();
+                    string[] ms = mem.Split('、');
+                    for (int i = 0; i < ms.Length; i++) if (ms[i].Trim().Length > 0) ml.Add(ms[i].Trim());
+                    if (ml.Count > 0) lines.Add("列国 " + ml.Count.ToString("N0") + "：" + JoinFirst(ml, 12) + "。");
+                }
+                List<string> ev = new List<string>();
+                if (joins > 0) ev.Add("入盟 " + joins.ToString("N0") + " 次");
+                if (leaves > 0) ev.Add("退盟 " + leaves.ToString("N0") + " 次");
+                if (mott > 0) ev.Add("改约 " + mott.ToString("N0") + " 次");
+                if (ev.Count > 0) lines.Add("史载" + string.Join("、", ev.ToArray()) + "。");
+            }
+            return lines;
         }
 
         void DrawBios()
@@ -2103,6 +3279,14 @@ namespace ChronicleClaw
 
             GUILayout.Space(8);
             L.Label("体检：" + Chronicler.ProbeLine(), _meta, GUILayout.Width(colW));
+            // 上次自检结论（文案已是当前语言：直接用 GUILayout.Label，不要再过 I18n.T）
+            if (SelfTest.Last != null)
+                GUILayout.Label(SelfTest.LastLine(SelfTest.Last), _meta, GUILayout.Width(colW));
+            // 「立即刷写」的回执（已是当前语言，直接用 GUILayout.Label，不要再过 I18n.T）。
+            // 放在按钮行**上面**：滚动条本来停在底部，回执若加在按钮下面会被挤到视口外看不见。
+            string flushNote = Chronicler.FlushNote;
+            if (!string.IsNullOrEmpty(flushNote))
+                GUILayout.Label(flushNote, _meta, GUILayout.Width(colW));
             // 底部按钮：宽度按译文实测，放不下就换行（俄文长按钮曾互相压字）
             string[] actLbls = { "立即刷写", "打开目录", "自检", "复位", "导出清单",
                                  _cfgResetArm ? "恢复初始设置（再点一次确认）" : "恢复初始设置" };
@@ -2115,7 +3299,7 @@ namespace ChronicleClaw
                 if (usedW > 0f && usedW + bw > colW) { GUILayout.EndHorizontal(); GUILayout.BeginHorizontal(); usedW = 0f; }
                 if (L.Button(actLbls[i], _setBtn, GUILayout.Width(bw), GUILayout.Height(RowH(8))))
                 {
-                    if (i == 0) { _cfgResetArm = false; Chronicler.Flush(); }
+                    if (i == 0) { _cfgResetArm = false; Chronicler.FlushNow(); }
                     else if (i == 1) { _cfgResetArm = false; OpenDir(); }
                     else if (i == 2) { _cfgResetArm = false; ReCheck(); }
                     else if (i == 3) { _cfgResetArm = false; ResetPos(); }
@@ -2410,16 +3594,87 @@ namespace ChronicleClaw
             catch (Exception e) { UnityEngine.Debug.LogWarning("[ChronicleClaw] open dir: " + e.Message); }
         }
 
+        // ---------- 自检（2026-12-21 重做：旧版只往 _selfcheck.txt 追加一行、界面没反馈） ----------
+
         void ReCheck()
         {
             try
             {
-                GameBridge.Init();
-                string p = Path.Combine(Chronicler.RootDir, "_selfcheck.txt");
-                File.AppendAllText(p, Environment.NewLine + "—— 手动自检 ——" + Environment.NewLine +
-                                     GameBridge.Diagnostics() + Environment.NewLine);
+                SelfTest.RunManual();
+                _showSelfCheck = true;
+                EnsureSelfCheckRect();
             }
-            catch (Exception e) { UnityEngine.Debug.LogWarning("[ChronicleClaw] recheck: " + e.Message); }
+            catch (Exception e) { UnityEngine.Debug.LogWarning("[ChronicleClaw] selfcheck: " + e); }
+        }
+
+        void EnsureSelfCheckRect()
+        {
+            float w = Mathf.Clamp(660f, 420f, Mathf.Max(420f, Screen.width - 40f));
+            float h = Mathf.Clamp(580f, 320f, Mathf.Max(320f, Screen.height - 40f));
+            if (_selfCheckRect.x < 0f || _selfCheckRect.y < 0f)
+                _selfCheckRect = new Rect((Screen.width - w) * 0.5f, (Screen.height - h) * 0.45f, w, h);
+            _selfCheckRect.width = w;
+            _selfCheckRect.height = h;
+            _selfCheckRect.x = Mathf.Clamp(_selfCheckRect.x, 0f, Mathf.Max(0f, Screen.width - w));
+            _selfCheckRect.y = Mathf.Clamp(_selfCheckRect.y, 0f, Mathf.Max(0f, Screen.height - h));
+        }
+
+        void DrawSelfCheckWindow(int id)
+        {
+            EnsureStyles();
+            float w = _selfCheckRect.width, h = _selfCheckRect.height;
+            try { GUI.DrawTexture(new Rect(0f, 0f, w, h), _texPanel, ScaleMode.StretchToFill); } catch { }
+
+            float titleH = RowH(16);
+            GUI.Label(new Rect(12f, 6f, w - 50f, titleH), I18n.T("自检结果"), _h2);
+            if (GUI.Button(new Rect(w - 32f, 5f, 26f, titleH - 4f), "✕", _closeBtn))
+            {
+                _showSelfCheck = false;
+                return;
+            }
+
+            SelfTest.Report r = SelfTest.Last;
+            float cw = Mathf.Max(200f, w - 62f);
+            GUILayout.BeginArea(new Rect(12f, titleH + 10f, w - 24f, h - titleH - 20f));
+
+            if (r == null)
+            {
+                GUILayout.Label(SelfTest.NoReportLine(), _meta, GUILayout.Width(cw));
+            }
+            else
+            {
+                // 自检文案已按当前语言生成（且带 rich text 颜色）：直接 GUILayout.Label，不要过 I18n.T
+                GUILayout.Label(SelfTest.RichSummary(r), _scLine, GUILayout.Width(cw));
+                GUILayout.Label(SelfTest.HeaderLine(r), _meta, GUILayout.Width(cw));
+                GUILayout.Space(4f);
+                GUILayout.Label("", _sep, GUILayout.Height(1f));
+
+                _selfCheckScroll = GUILayout.BeginScrollView(_selfCheckScroll, false, true,
+                    GUIStyle.none, GUI.skin.verticalScrollbar, GUIStyle.none, GUILayout.ExpandHeight(true));
+                for (int si = 0; si < r.sections.Count; si++)
+                {
+                    SelfTest.Section sec = r.sections[si];
+                    GUILayout.Space(si == 0 ? 2f : 8f);
+                    GUILayout.Label(sec.title, _h2, GUILayout.Width(cw));
+                    for (int i = 0; i < sec.rows.Count; i++)
+                        GUILayout.Label(SelfTest.RichRow(sec.rows[i]), _scLine, GUILayout.Width(cw));
+                }
+                GUILayout.EndScrollView();
+
+                GUILayout.Space(2f);
+                GUILayout.Label("", _sep, GUILayout.Height(1f));
+                GUILayout.Label(SelfTest.FileLine(r), _meta, GUILayout.Width(cw));
+            }
+
+            GUILayout.Space(4f);
+            GUILayout.BeginHorizontal();
+            if (L.Button("再检一次", _setBtn, GUILayout.Height(RowH(10)), GUILayout.MinWidth(84f))) _scRerun = true;
+            if (L.Button("打开目录", _setBtn, GUILayout.Height(RowH(10)), GUILayout.MinWidth(84f))) OpenDir();
+            if (L.Button("关闭", _setBtn, GUILayout.Height(RowH(10)), GUILayout.MinWidth(64f))) _showSelfCheck = false;
+            GUILayout.EndHorizontal();
+            GUILayout.EndArea();
+
+            GUI.DragWindow(new Rect(0f, 0f, w - 40f, titleH + 4f));
         }
 
         void ResetPos()

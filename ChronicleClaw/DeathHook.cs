@@ -18,6 +18,7 @@ namespace ChronicleClaw
         static int _patchedCount;
 
         internal static bool IsActive { get { return _patchedCount > 0; } }
+        internal static int Patched { get { return _patchedCount; } }
 
         internal static void Install()
         {

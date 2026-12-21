@@ -22,7 +22,7 @@
 - 城市建毁、军队编成与易将、典籍著述、世界法则开关、神力施放
 - 灾变、神之编辑与群体教义变化
 
-记录按年月分卷成书，支持全文搜索；点一条记录，镜头就跳到事发地。另附神鉴与导出。进入世界后按 **F9** 打开。
+记录按年月分卷成书，支持全文搜索；点一条记录，镜头就跳到事发地。窗口分**世界史 / 神鉴 / 谋战 / 设置**四个页签，另附导出。进入世界后按 **F9** 打开。
 
 ### 名字：ChronicleClaw = chronicle + claw
 
@@ -37,15 +37,19 @@
 ### 特性
 
 - **分卷编年史**：按纪元与百年成卷，长纪元自动拆卷；首次安装会补录此前历史，缺卷另附说明。
+- **四个页签**：世界史、神鉴、谋战、设置。
 - **记录范围**：王国兴亡、王位更替、战争、联盟与阴谋、城市建毁、军队编成与易将、典籍成书与亡佚、世界法则、神力施放、灾变、物种现身与绝迹，以及你用编辑器做的手改（特质、装备、心志、信仰与氏族、血脉）。神之编辑与镜头跟随必录，不会被当作噪声略过。
 - **结构化事件**：每条记录带实体 ID、坐标和模板，可全文搜索，点开即可把镜头移到事发地。
-- **神鉴**：王国、城市、群体（氏族、宗教、文化、语言、军队、联盟）、人物四类档案，附上游戏原生的描述句、格言与属性（人口、创立者、国教、典籍、忠诚、储粮、民力等）；已亡者保留在「已亡」筛选里。
-- **人物志分栏目**：国王（在位时长达到本族寿命的四成）、领袖、勇士、神眷，以及强者、寿者、富豪、多子、名士，各有小传、语录与生平事迹，随游戏进程实时更新。
-- **噪声可调**：物种死亡按年合并，易将潮按年数合并，风味密度分关、低、中、高三档。
+- **谋战**：计划与阴谋、战争各自成栏，左侧按百年归档；阴谋可按类别（权谋、法术、文事、其他）与结局（事成、事败、未竟）筛选，战争可按状态（已和、未和、失载）与规模（两国之战、世间之战）筛选；同一场阴谋或战争跨年连缀合并，去重降噪。
+- **神鉴**：王国志（国史提要、疆域与极盛、王位世系、城邑、邦交与战事、王国编年）与群体志（氏族、宗教、文化、语言、军队、联盟的纪略、奉行王国、历任将与编年），连同游戏原生的描述句、格言与属性（人口、创立者、国教、典籍、忠诚、储粮、民力等）；已亡者保留在「已亡」筛选里。
+- **人物志分栏目**：国王（在位时长达到本族寿命的六成）、领袖、勇士、神眷，以及强者、寿者、富豪、多子、名士，各有小传、语录与生平事迹，随游戏进程实时更新。
+- **自检与刷写**：设置页「自检」列出运行、世界史通道、神鉴档案、诊断提示四段二十余项体检并写入 `_自检报告.md`；「立即刷写」强制落盘并回执文件大小与条目数。
+- **噪声可调**：物种死亡按年合并，易将潮按年数合并，风味密度分关、低、中、高三档；野生螃蟹不再被当成玩家投放的物种。
 - **可配置**：五组设置，分全局与本世界两级；底栏「恢复初始设置」点两次确认后生效，已写下的史书不受影响。
 - **归档 / 抹除 / 导出**：抹除需三次确认；可导出 `md` / `txt` / `jsonl`。
 - **不丢历史**：`events.jsonl` 只追加、不改写；异步刷盘并带 WAL，崩溃后可恢复。
 - **三语切换**：中文 / English / Русский，首次运行跟随游戏语言。
+- **界面**：左下角「史钳」铜印徽章入口（执笔蟹与题字），开窗、关窗、悬停三态。
 
 ### 语言
 
@@ -111,7 +115,7 @@ docs/              设计文档与交接说明
 - Cities founded and destroyed, armies and changes of captain, books written and lost, world laws toggled, god powers unleashed
 - Disasters, divine edits, and changes to group traits and religions
 
-Entries are written volume by volume and are fully searchable; clicking an entry moves the camera to where it happened. A gazetteer and export tools are included. Press **F9** in game to open the book.
+Entries are written volume by volume and are fully searchable; clicking an entry moves the camera to where it happened. The window has four tabs — **World History, Gazetteer, Wars & Plots, Settings** — and export tools are included. Press **F9** in game to open the book.
 
 ### The name: ChronicleClaw = chronicle + claw
 
@@ -126,15 +130,19 @@ Entries are written volume by volume and are fully searchable; clicking an entry
 ### Features
 
 - **Volumes by era**: chronicle volumes grouped by era and century, long eras split automatically; first install backfills earlier history and annotates gaps.
+- **Four tabs**: World History, Gazetteer, Wars & Plots, Settings.
 - **What gets recorded**: kingdoms rising and falling, successions, wars, alliances and plots, cities founded and destroyed, armies and changes of captain, books written and lost, world laws, god powers, disasters, species appearing and dying out, and whatever you change in the editors (traits, equipment, decisions, faith and clan, bloodlines). Divine edits and camera follows are always kept, never sampled as noise.
 - **Structured events**: entity IDs, coordinates and templates, full-text search, click-to-locate on the map.
-- **Gazetteer**: profiles for kingdoms, cities, groups (clans, religions, cultures, languages, armies, alliances) and people, carrying the game's own descriptive sentences, mottos and stats (population, founder, state religion, books, loyalty, food, manpower and more). The fallen stay under the "deceased" filter.
-- **Biographies by category**: kings (reigned for at least 40% of their species' lifespan), leaders, warriors, the divinely favoured, plus strong, long-lived, wealthy, prolific and renowned figures, each with a short biography, a quote and their deeds, updated as the game runs.
-- **Tunable noise**: species deaths merged per year, changes of captain merged over a span of years, flavour density in four levels.
+- **Wars & Plots**: plots and wars each in their own tab, with a century index on the left. Plots filter by category (intrigue, sorcery, letters, other) and outcome (succeeded, failed, unfinished); wars by status (settled, unsettled, start lost) and scope (two-realm wars, wars on the world). A plot or war spanning years is stitched together and de-duplicated.
+- **Gazetteer**: kingdom dossiers (founding, golden age and realm size, royal line, cities, wars and diplomacy, kingdom annals) and group dossiers (clans, religions, cultures, languages, armies, alliances with their outlines, kingdoms, captains and annals), alongside the game's own descriptive sentences, mottos and stats (population, founder, state religion, books, loyalty, food, manpower and more). The fallen stay under the "deceased" filter.
+- **Biographies by category**: kings (reigning for at least 60% of their species' lifespan), leaders, warriors, the divinely favoured, plus strong, long-lived, wealthy, prolific and renowned figures, each with a short biography, a quote and their deeds, updated as the game runs.
+- **Self-check and flush**: the Settings tab's Self-check opens a 23-item report (runtime, chronicle channels, gazetteer records, diagnostics) and writes `_自检报告.md`; Flush now forces a durable write and reports the file size and entry count.
+- **Tunable noise**: species deaths merged per year, changes of captain merged over a span of years, flavour density in four levels; wild crabs are no longer mistaken for species you released.
 - **Configurable**: five groups of settings, with global and per-world overrides; "Restore defaults" at the bottom resets both after a second confirming click (the chronicle itself is untouched).
 - **Archive / erase / export**: three-step erase confirmation; export to `md` / `txt` / `jsonl`.
 - **Crash-safe history**: append-only `events.jsonl`, async flushing with WAL and crash recovery.
 - **Three languages, one click**: Chinese / English / Russian; follows your game language on first run.
+- **Interface**: a bronze-medallion launcher at the bottom left (the crab writer and its caption) with closed, open and hover states.
 
 ### Languages
 
@@ -198,7 +206,7 @@ No code or assets were copied from other mods. The repository contains no game b
 - основание и разрушение городов, армии и смена полководцев, книги, законы мира, божественные силы;
 - катастрофы, божественные правки и изменения черт и религий групп.
 
-Записи складываются в тома по годам; работает полнотекстовый поиск, а щелчок по записи переносит камеру к месту события. Прилагаются справочник и экспорт. Нажмите **F9** в игре, чтобы открыть книгу.
+Записи складываются в тома по годам; работает полнотекстовый поиск, а щелчок по записи переносит камеру к месту события. В окне четыре вкладки — **«Мировая история», «Справочник», «Войны и заговоры», «Настройки»** — плюс экспорт. Нажмите **F9** в игре, чтобы открыть книгу.
 
 ### Название: Хроноклешня = хроно + клешня
 
@@ -213,15 +221,19 @@ No code or assets were copied from other mods. The repository contains no game b
 ### Возможности
 
 - **Тома по эпохам**: тома хроники группируются по эпохам и векам, длинные эпохи делятся автоматически; при первой установке восстанавливается и более ранняя история, пропуски помечаются примечаниями.
+- **Четыре вкладки**: «Мировая история», «Справочник», «Войны и заговоры», «Настройки».
 - **Что записывается**: возвышение и падение королевств, смена правителей, войны, союзы и заговоры, основание и разрушение городов, армии и смена полководцев, создание и утрата книг, законы мира, божественные силы, катастрофы, появление и вымирание видов, а также всё, что вы меняете в редакторах (черты, снаряжение, решения, вера и род, кровные линии). Божественные правки и слежение камерой записываются всегда и не отсеиваются как шум.
 - **Структурированные события**: у записей есть ID сущностей, координаты и шаблоны, работает полнотекстовый поиск, щелчок по записи показывает её место на карте.
-- **Справочник**: архивы королевств, городов, групп (роды, религии, культуры, языки, армии, союзы) и персонажей с собственными описаниями, девизами и характеристиками игры (население, основатель, государственная религия, книги, верность, запасы, людские силы). Павшие остаются под фильтром «умершие».
-- **Биографии по разделам**: короли (правление не меньше 40% продолжительности жизни своего вида), лидеры, воины, отмеченные богами, а также силачи, долгожители, богачи, многодетные и знаменитости: у каждого краткая биография, цитата и дела, обновляемые по ходу игры.
-- **Настраиваемый шум**: смерти видов суммируются за год, смены полководцев объединяются за несколько лет, плотность деталей имеет четыре уровня.
+- **Войны и заговоры**: заговоры и войны в отдельных вкладках с указателем веков слева. Заговоры фильтруются по разряду (интриги, колдовство, словесность, прочее) и исходу (удался, провалился, не завершён), войны — по состоянию (примирение, без мира, начало утрачено) и размаху (войны держав, войны миру). Один заговор или одна война, тянущиеся годами, склеиваются и не повторяются.
+- **Справочник**: очерки королевств (основание, расцвет и размеры, династия, города, войны и дипломатия, летопись королевства) и групп (роды, религии, культуры, языки, армии, союзы: краткий очерк, королевства, полководцы, летопись) вместе с собственными описаниями, девизами и характеристиками игры (население, основатель, государственная религия, книги, верность, запасы, людские силы). Павшие остаются под фильтром «умершие».
+- **Биографии по разделам**: короли (правление не меньше 60% продолжительности жизни своего вида), лидеры, воины, отмеченные богами, а также силачи, долгожители, богачи, многодетные и знаменитости: у каждого краткая биография, цитата и дела, обновляемые по ходу игры.
+- **Самопроверка и запись**: кнопка самопроверки на вкладке настроек открывает отчёт из 23 пунктов (работа, каналы хроники, архивы справочника, диагностика) и сохраняет `_自检报告.md`; «Записать сейчас» принудительно сбрасывает данные на диск и сообщает размер файла и число записей.
+- **Настраиваемый шум**: смерти видов суммируются за год, смены полководцев объединяются за несколько лет, плотность деталей имеет четыре уровня; дикие крабы больше не считаются видами, выпущенными игроком.
 - **Настраиваемость**: пять групп параметров, глобальный уровень и уровень отдельного мира; внизу есть «Сбросить настройки» — второй клик подтверждает сброс к значениям по умолчанию (сама хроника не затрагивается).
 - **Архив / стирание / экспорт**: стирание с трёхшаговым подтверждением, экспорт в `md` / `txt` / `jsonl`.
 - **История не теряется**: `events.jsonl` только дополняется, асинхронная запись с WAL и восстановлением после сбоя.
 - **Три языка в один клик**: 中文 / English / Русский; при первом запуске язык берётся из игры.
+- **Интерфейс**: бронзовый медальон-вход внизу слева (краб-писец и подпись), три состояния: закрыто, открыто, наведение.
 
 ### Языки
 

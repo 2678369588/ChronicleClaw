@@ -46,6 +46,7 @@ namespace ChronicleClaw
             public string tpl = "";     // 模板 id
             public int x = -1, y = -1;  // 坐标（没有就不跳地图）
             public long seq;
+            public int line;            // 瞬态：来自哪条世界线（line_NN 的 N；不落盘），谋战按线配对用（2026-12-22）
         }
 
         internal class KingdomRow
@@ -267,7 +268,7 @@ namespace ChronicleClaw
             new SettingDef("power_death_threshold","神力死亡阈值",4,CfgKind.Int,"15"),
             new SettingDef("war_min_size","战争规模下限",4,CfgKind.Int,"20"),
             new SettingDef("flavor_ratio_cap","风味占比上限（%）",4,CfgKind.Int,"30"),
-            new SettingDef("notable_tenure","名人：在位占寿命比例（%）",4,CfgKind.Int,"40"),
+            new SettingDef("notable_tenure","名人：在位占寿命比例（%）",4,CfgKind.Int,"60"),
             new SettingDef("notable_kills","名人：击杀数",4,CfgKind.Int,"50"),
             new SettingDef("notable_level","名人：等级",4,CfgKind.Int,"10"),
             new SettingDef("worldlog_live","收录：原版世界提示",0,CfgKind.Bool,"true"),
@@ -694,7 +695,16 @@ namespace ChronicleClaw
 
                 GameBridge.Init();
                 DeathHook.Install();
-                File.WriteAllText(Path.Combine(RootDir, "_selfcheck.txt"), GameBridge.SelfCheckReport(), Encoding.UTF8);
+                // 旧版自检产物（_selfcheck.txt / _夜晚自检.md）退役：现统一由 SelfTest 写 _自检报告.md。
+                // 旧文件里还是「世界日志通道 未找到」那套基于已废弃通道的过时告警，留在目录里只会误导，启动时清掉。
+                try
+                {
+                    string legacy1 = Path.Combine(RootDir, "_selfcheck.txt");
+                    if (File.Exists(legacy1)) File.Delete(legacy1);
+                    string legacy2 = Path.Combine(RootDir, "_夜晚自检.md");
+                    if (File.Exists(legacy2)) File.Delete(legacy2);
+                }
+                catch { }
 
                 // 门槛：地图已装载 + 世界名非空 + 年份已可读。
                 // 载入过程中（读图约 12 秒）世界名已经出现、年份仍是 -1，若此时初始化，
@@ -724,6 +734,7 @@ namespace ChronicleClaw
                 WriteMeta(null, null);
                 Registry.Load(LineDir);          // 活档案，只认本线（跨线会串身份）
                 LoadSpeciesSeen();               // 已现身过的物种（每条线只记一次「现身」）
+                LoadNotable();                   // 玩家投放过的物种（本线 notable.txt；没投过就只有蟹斯拉）
                 // 首次装 mod（这个世界一条记录都没有）时，把游戏自带历史库的残存记录补进书；
                 // 已有记录的世界绝不补，避免和此前逐条记下的事件重复。
                 Backfill();
@@ -913,6 +924,16 @@ namespace ChronicleClaw
             // 另起一线后，书页要把**所有线**重新并进来。
             Registry.Reset(LineDir);         // 新线从零建档，不继承旧线的末王与国教
             LoadSpeciesSeen();               // 新线的「已现身」表从零开始
+            // 投放物种登记跟着世界走：另起一线时把上一条线的 notable.txt 抄过来，
+            // 否则回档后玩家投放过物种的死亡记录会无声停掉。
+            try
+            {
+                string prevNotable = Path.Combine(Path.GetDirectoryName(LineDir),
+                    "line_" + (_lineIndex - 1).ToString("00"), "notable.txt");
+                if (File.Exists(prevNotable) && !File.Exists(NotablePath)) File.Copy(prevNotable, NotablePath);
+            }
+            catch { }
+            LoadNotable();
             // 否则 Branch 时清空的 Entries 只剩新线内容，作者会以为「刚做的事没进历史」
             // （实际都写在 events.jsonl 里，只是界面看不到）。
             LoadHistory();
@@ -1593,6 +1614,7 @@ namespace ChronicleClaw
                 {
                     string f = Path.Combine(dirs[d], "events.jsonl");
                     if (!File.Exists(f)) continue;
+                    int lno = LineNoFromDir(dirs[d]);
                     try
                     {
                         using (FileStream fs = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
@@ -1602,7 +1624,7 @@ namespace ChronicleClaw
                             while ((ln = rd.ReadLine()) != null)
                             {
                                 Entry e = ParseEntry(ln);
-                                if (e != null) all.Add(e);
+                                if (e != null) { e.line = lno; all.Add(e); }
                             }
                         }
                     }
@@ -1652,6 +1674,20 @@ namespace ChronicleClaw
                 Debug.Log("[ChronicleClaw] LoadHistory · " + uniq.Count + " 条 · 来自 " + dirs.Length + " 条线 · 合并重复 " + dup + " 条 + 重影 " + dup2 + " 条");
             }
             catch (Exception e) { Debug.LogWarning("[ChronicleClaw] LoadHistory: " + e.Message); }
+        }
+
+        /// <summary>从 line_NN 目录名取线号（取不到返回 0）。</summary>
+        static int LineNoFromDir(string dir)
+        {
+            try
+            {
+                string n = Path.GetFileName(dir.TrimEnd('\\', '/'));
+                int us = n.LastIndexOf('_');
+                int v;
+                if (us >= 0 && int.TryParse(n.Substring(us + 1), out v)) return v;
+            }
+            catch { }
+            return 0;
         }
 
         /// <summary>解析 events.jsonl 的一行：{"seq","year","month","cat","id","text"}。</summary>
@@ -1996,6 +2032,7 @@ namespace ChronicleClaw
             _king.Clear();
             _city.Clear();
             _wars.Clear();
+            _warsInit = false;
             _allianceSig.Clear(); _kingAlliance.Clear(); _allianceNames.Clear(); _allianceInit = false;
             _plots.Clear(); _plotsInit = false;
             _species.Clear(); _speciesDeathPending.Clear();
@@ -2028,14 +2065,6 @@ namespace ChronicleClaw
             _base.Clear();
             for (int i = 0; i < Counters.Length; i++) _base[Counters[i]] = GameBridge.StatInt(Counters[i]);
 
-            // 诊断写进自检文件，一次性看清三个集合到底读到了什么
-            try
-            {
-                File.AppendAllText(Path.Combine(RootDir, "_selfcheck.txt"),
-                    "集合诊断: " + GameBridge.Diagnostics() + Environment.NewLine, Encoding.UTF8);
-            }
-            catch { }
-
             if (Seq == 0)
                 Emit("system", "chronicle_start", "自第 " + _lastYear.ToString("N0") + " 年起，史钳于此世执笔。", false);
         }
@@ -2062,12 +2091,16 @@ namespace ChronicleClaw
             _speciesSeen.Clear();
             _speciesDeathPending.Clear();
             _speciesSeenLoaded = false;
+            _notable.Clear();
+            _notable.Add("crabzilla");
+            _notableLoaded = false;
             _quoteAt.Clear();
             _actorProbed.Clear();
             _seedTryAt = -999f;
             _editorSeen.Clear();
             _editorScanAt = -999f;
             _wars.Clear();
+            _warsInit = false;
             _allianceSig.Clear();
             _kingAlliance.Clear();
             _allianceNames.Clear();
@@ -2119,6 +2152,7 @@ namespace ChronicleClaw
             _curDna = "";
 
             SelfTest.Reset();
+            ClearFlushNote();
             PowerHook.Reset();
             Init();
         }
@@ -2285,6 +2319,7 @@ namespace ChronicleClaw
             if (_species.Count == 0)
             {
                 if (!_speciesSeenLoaded) LoadSpeciesSeen();
+                if (!_notableLoaded) LoadNotable();
                 // 基线：开局就在场上的投放物种算「已见」，免得它绝迹后重生再补一句「现身」
                 bool added = false;
                 foreach (string k in now.Keys)
@@ -4088,6 +4123,21 @@ namespace ChronicleClaw
             try { object v = GameBridge.Call(o, method); if (v == null) return ""; return Convert.ToInt64(v).ToString(); } catch { return ""; }
         }
 
+        /// <summary>一座城所占的「区」数（区 = 8×8 格）。CityData.zones 是区 id 列表，只数个数。
+        /// 2026-12-21 加：国史「疆域」一栏要写格数。</summary>
+        static int ZonesOfCity(object city)
+        {
+            if (city == null) return 0;
+            try
+            {
+                object d = GameBridge.DataOf(city);
+                if (d == null) d = city;
+                IList zl = GameBridge.Get(d, "zones") as IList;
+                return zl == null ? 0 : zl.Count;
+            }
+            catch { return 0; }
+        }
+
         static void TouchKingdomExtra(object o, long kid)
         {
             if (o == null) return;
@@ -4102,6 +4152,18 @@ namespace ChronicleClaw
             Registry.SetIf(id, "traits", SafeCallStr(o, "getTraitsAsLocalizedString"));
             Registry.SetIf(id, "ren", SafeCallInt(o, "getRenown"));
             Registry.SetIf(id, "popnow", SafeCallInt(o, "getPopulationTotal"));
+            // 疆域：辖城所占区数之和（×64 = 格数）
+            try
+            {
+                IList cl = GameBridge.Get(o, "cities") as IList;
+                if (cl != null)
+                {
+                    int zs = 0;
+                    for (int i = 0; i < cl.Count && i < 400; i++) zs += ZonesOfCity(cl[i]);
+                    Registry.SetAttr(id, "zones", zs.ToString());
+                }
+            }
+            catch { }
             MetaText.Refresh(id, o, 4f);
         }
 
@@ -4119,6 +4181,8 @@ namespace ChronicleClaw
             Registry.SetIf(id, "food", SafeCallInt(o, "getTotalFood"));
             Registry.SetIf(id, "maxpop", SafeCallInt(o, "getPopulationMaximum"));
             Registry.SetIf(id, "ren", SafeCallInt(o, "getRenown"));
+            int zc = ZonesOfCity(o);
+            if (zc > 0) Registry.SetIf(id, "zones", zc.ToString());
             MetaText.Refresh(id, o, 4f);
         }
 
@@ -4152,7 +4216,10 @@ namespace ChronicleClaw
             if (books >= 0) Registry.SetIf(id, "books", books.ToString());
             if (kind == "language")
             {
-                Registry.SetIf(id, "speakers", SafeCallInt(item, "getSpeakersNew"));
+                // 2026-12-21：言者数改走「设值 + 刷峰值」（pky_speakers），群体纪略写「极盛时言者 N 人（第 Y 年）」用
+                int spk;
+                if (int.TryParse(SafeCallInt(item, "getSpeakersNew"), out spk) && spk >= 0)
+                    Registry.SetAttrBump(id, "speakers", spk);
             }
 
             Registry.Row r = Registry.Find(id);
@@ -4168,6 +4235,11 @@ namespace ChronicleClaw
         // 所以先把 id 映射回 Kingdom，再走 IsRealm 判定。取不到就退回老的字段扫描。
 
         static Dictionary<string, string> _wars = new Dictionary<string, string>();
+        // 2026-12-21 修：旧代码用 `_wars.Count == 0` 当「第一次调用 → 记基线」。
+        // 世界开局没有战事时 _wars 始终是空的 → 世上头一场战争也被当成「开局基线」吞掉，
+        // war_start 永远不落条（line_26 实测：Lore 对 Axe Of Zek Ren 开战，只留下 war_end）。
+        // 改成显式的「已做过基线」标记。
+        static bool _warsInit;
 
         /// <summary>按 id 找王国对象（战争里存的是 id，不是引用）。</summary>
         static object KingdomById(long id)
@@ -4265,7 +4337,9 @@ namespace ChronicleClaw
                 if (role == "国王") kings++; else if (role == "城主") leaders++;
                 seeded++;
             }
-            Debug.Log("[ChronicleClaw] seed scan · 单位 " + total + " · 贵人 " + seeded + "（王 " + kings + " / 城主 " + leaders + "）");
+            // 只在诊断开关下写：没有王国的世界每 8 秒重试一次，以前这行会把 Player.log 刷满（2026-12-21）
+            if (DiagOn())
+                Debug.Log("[ChronicleClaw] seed scan · 单位 " + total + " · 贵人 " + seeded + "（王 " + kings + " / 城主 " + leaders + "）");
             if (seeded > 0) Registry.Save();
         }
 
@@ -4581,7 +4655,7 @@ namespace ChronicleClaw
                     now[key] = pair;
             }
 
-            if (_wars.Count == 0) { _wars = now; return; }   // 开局基线
+            if (!_warsInit) { _warsInit = true; _wars = now; return; }   // 开局基线（只做一次）
 
             // 战争双方是 WarData 上的 kingdom id（Int64），拼成 K: 前缀写进 eid；
             // 名字快照按「A 与 B」拆开写进 name，供检索/列传用。
@@ -4595,10 +4669,15 @@ namespace ChronicleClaw
                 string key, pair;
                 try { pair = WarLabel(w, out key); } catch { continue; }
                 if (string.IsNullOrEmpty(key)) continue;
-                object av = GameBridge.Get(w, "main_attacker"), dv = GameBridge.Get(w, "main_defender");
+                // 2026-12-21 修：main_attacker 实测是 Kingdom 包装对象而不是 Int64（旧代码 Convert.ToInt64
+                // 直接抛异常被吞 → eid 永远为空 → 战争条从不挂王国 → 王国志「战事/编年」看不到战事）。
+                // 先按对象取 id（AsKingdom 会把裸 id 也归一成对象），取不到再退回旧数值路。
+                object ak = AsKingdom(GameBridge.Get(w, "main_attacker")), dk = AsKingdom(GameBridge.Get(w, "main_defender"));
                 long aid = -1, did = -1;
-                try { aid = Convert.ToInt64(av); } catch { }
-                try { did = Convert.ToInt64(dv); } catch { }
+                if (ak != null) { try { aid = IdOf(ak, -1); } catch { } }
+                if (dk != null) { try { did = IdOf(dk, -1); } catch { } }
+                if (aid <= 0) { try { aid = Convert.ToInt64(GameBridge.Get(w, "main_attacker")); } catch { } }
+                if (did <= 0) { try { did = Convert.ToInt64(GameBridge.Get(w, "main_defender")); } catch { } }
                 string eid = (aid > 0 ? "K:" + aid : "") + (did > 0 ? "|K:" + did : "");
                 if (!string.IsNullOrEmpty(eid)) warEid[key] = eid;
                 string[] parts = pair == null ? new string[0] : pair.Split(new[] { " 与 " }, StringSplitOptions.None);
@@ -6165,6 +6244,9 @@ namespace ChronicleClaw
                             Registry.GroupName("language", GameBridge.DeepInt(o, "id_language", -1)),
                             hasPos ? cx : -1, hasPos ? cy : -1);
                         TouchCityExtra(o, kv.Key);
+                        // 2026-12-21：记下城当前属国的 id——《王国志》要按国列「城邑」。
+                        int kidNow = GameBridge.DeepInt(o, "kingdomID", -1);
+                        if (kidNow >= 0) Registry.SetAttr("C:" + kv.Key, "kid", kidNow.ToString());
                     }
                     CityRows.Add(cr);
                     if (!needDump && n == "(无名)")
@@ -6227,7 +6309,8 @@ namespace ChronicleClaw
                     sb.AppendLine("  data.custom_name = [" + GameBridge.Str(meta, "custom_name", "<null>") + "]");
                     sb.AppendLine("  data.id = [" + GameBridge.Str(meta, "id", "<null>") + "]");
                 }
-                File.AppendAllText(Path.Combine(RootDir, "_selfcheck.txt"), sb.ToString(), Encoding.UTF8);
+                // 2026-12-21：_selfcheck.txt 退役；命名诊断改为只在诊断开关打开时落到 _diag_name.txt
+                if (DiagOn()) File.AppendAllText(Path.Combine(RootDir, "_diag_name.txt"), sb.ToString(), Encoding.UTF8);
             }
             catch { }
         }
@@ -6352,6 +6435,15 @@ namespace ChronicleClaw
             _ofCache.Clear(); _kingCache.Clear();
         }
 
+        /// <summary>编年排序：年 → 月。Entries 是「读档合并的旧史 + 本线追加的新条」，追加段不保证年份有序，
+        /// 志页的编年/战事列表必须按这条比一次才顺（2026-12-21）。</summary>
+        static int EntryCmp(Entry a, Entry b)
+        {
+            if (a.year != b.year) return a.year.CompareTo(b.year);
+            if (a.month != b.month) return a.month.CompareTo(b.month);
+            return 0;
+        }
+
         internal static List<Entry> EntriesOf(string id)
         {
             if (string.IsNullOrEmpty(id)) return new List<Entry>();
@@ -6367,6 +6459,7 @@ namespace ChronicleClaw
                     if (!seen.Add(k)) continue;
                     r.Add(Entries[i]);
                 }
+            r.Sort(EntryCmp);
             _ofCache[id] = r;
             return r;
         }
@@ -6402,6 +6495,546 @@ namespace ChronicleClaw
             if (_kingCache.Count > 64) _kingCache.Clear();   // 年份每变一次就一个新键，防涨
             _kingCache[ck] = outl;
             return outl;
+        }
+
+        // ---------- 王国志：战事与国别编年（2026-12-21 加） ----------
+        // war_start / war_end 的 eid 本轮才修真（main_attacker 实测是 Kingdom 对象不是 Int64，旧路
+        // Convert 抛异常被吞，eid 一直为空），所以老条目只能拿「名字快照」认领：
+        // ename 运行时是 "A|B"（开战双方）、"A 与 B"（单段）或 "A 向世间宣战"（全面战争）。
+
+        static bool WarNameHas(string ename, string name)
+        {
+            if (string.IsNullOrEmpty(ename) || string.IsNullOrEmpty(name)) return false;
+            string[] ps = ename.Split('|');
+            for (int i = 0; i < ps.Length; i++)
+            {
+                string p = ps[i].Trim();
+                if (p.Length == 0) continue;
+                if (p == name) return true;
+                if (p.EndsWith(" 向世间宣战", StringComparison.Ordinal) &&
+                    p.Substring(0, p.Length - 6).Trim() == name) return true;
+                int w = p.IndexOf(" 与 ", StringComparison.Ordinal);
+                if (w > 0)
+                {
+                    if (p.Substring(0, w).Trim() == name) return true;
+                    if (p.Substring(w + 3).Trim() == name) return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>某国的战事条目（开战/罢兵）。eid 认领，或按名字快照认领（老档 eid 空）。</summary>
+        internal static List<Entry> WarEntriesOf(Registry.Row kr)
+        {
+            if (kr == null) return new List<Entry>();
+            TouchOfCache();
+            string ck = kr.id + "|W";
+            List<Entry> hit;
+            if (_ofCache.TryGetValue(ck, out hit)) return hit;
+            List<string> names = new List<string>();
+            if (!string.IsNullOrEmpty(kr.name)) names.Add(kr.name);
+            for (int i = 0; i < kr.alias.Count; i++)
+                if (!string.IsNullOrEmpty(kr.alias[i]) && !names.Contains(kr.alias[i])) names.Add(kr.alias[i]);
+            List<Entry> r = new List<Entry>();
+            for (int i = 0; i < Entries.Count; i++)
+            {
+                Entry e = Entries[i];
+                if (e.id != "war_start" && e.id != "war_end") continue;
+                bool ok = EidHas(e.eid, kr.id);
+                if (!ok)
+                    for (int k = 0; k < names.Count && !ok; k++) ok = WarNameHas(e.ename, names[k]);
+                if (ok) r.Add(e);
+            }
+            r.Sort(EntryCmp);
+            _ofCache[ck] = r;
+            return r;
+        }
+
+        /// <summary>王国志「编年」用：eid 认领的条目 + 名字认领的战事（老档战事无 eid，否则永不列）。</summary>
+        internal static List<Entry> KingdomEntriesOf(Registry.Row kr)
+        {
+            if (kr == null) return new List<Entry>();
+            TouchOfCache();
+            string ck = kr.id + "|KE";
+            List<Entry> hit;
+            if (_ofCache.TryGetValue(ck, out hit)) return hit;
+            HashSet<Entry> wars = new HashSet<Entry>(WarEntriesOf(kr));
+            List<Entry> r = new List<Entry>();
+            HashSet<string> seen = new HashSet<string>();
+            for (int i = 0; i < Entries.Count; i++)
+            {
+                Entry e = Entries[i];
+                if (!EidHas(e.eid, kr.id) && !wars.Contains(e)) continue;
+                string k = e.year + "\u0001" + e.id + "\u0001" + e.text;
+                if (!seen.Add(k)) continue;
+                r.Add(e);
+            }
+            r.Sort(EntryCmp);
+            _ofCache[ck] = r;
+            return r;
+        }
+
+        // ---------- 群体志「编年」（2026-12-21 加） ----------
+        // 宗教/文化/语言/氏族/军队的 group 事件 eid 就是档案 id（R: / Cu: / L: / Cl: / Am:）；
+        // 联盟例外——事件 eid 是「A:<id>」（后面还挂 |K: 国 id），档案 id 却是「Al:<id>」，
+        // 此前直接 EntriesOf("Al:..") 永远对不上，联盟志的编年一直是空的。
+        internal static string GroupEidOf(Registry.Row kr)
+        {
+            if (kr == null || kr.kind != Registry.KindGroup) return "";
+            if (kr.sub == "alliance" && kr.id.StartsWith("Al:", StringComparison.Ordinal))
+                return "A:" + kr.id.Substring(3);
+            return kr.id;
+        }
+
+        static bool RoyalClanHit(string text, string name)
+        {
+            if (string.IsNullOrEmpty(text) || string.IsNullOrEmpty(name)) return false;
+            return text.IndexOf("王室氏族 " + name + "。", StringComparison.Ordinal) >= 0
+                || text.IndexOf("王室氏族 " + name + " 绝", StringComparison.Ordinal) >= 0
+                || text.IndexOf("改称 " + name + "。", StringComparison.Ordinal) >= 0;
+        }
+
+        /// <summary>群体志「编年」：eid 认领的群体条目；氏族另把原版世界提示里的
+        /// 「某国立 / 改称 / 绝王室氏族 X」（eid 挂在王国 K: 上）按名字认领过来。</summary>
+        internal static List<Entry> GroupEntriesOf(Registry.Row kr)
+        {
+            if (kr == null || kr.kind != Registry.KindGroup) return new List<Entry>();
+            List<Entry> baseL = EntriesOf(GroupEidOf(kr));
+            if (kr.sub != "clan") return baseL;
+            TouchOfCache();
+            string ck = kr.id + "|KRC";
+            List<Entry> hit;
+            if (_ofCache.TryGetValue(ck, out hit)) return hit;
+            List<string> names = new List<string>();
+            if (!string.IsNullOrEmpty(kr.name)) names.Add(kr.name);
+            for (int i = 0; i < kr.alias.Count; i++)
+                if (!string.IsNullOrEmpty(kr.alias[i]) && !names.Contains(kr.alias[i])) names.Add(kr.alias[i]);
+            List<Entry> r = new List<Entry>(baseL);
+            HashSet<string> seen = new HashSet<string>();
+            for (int i = 0; i < r.Count; i++) seen.Add(r[i].year + "\u0001" + r[i].id + "\u0001" + r[i].text);
+            for (int i = 0; i < Entries.Count; i++)
+            {
+                Entry e = Entries[i];
+                if (e.id != "kingdom_royal_clan_new" && e.id != "kingdom_royal_clan_changed" && e.id != "kingdom_royal_clan_dead") continue;
+                bool ok = false;
+                for (int k = 0; k < names.Count && !ok; k++) ok = RoyalClanHit(e.text, names[k]);
+                if (!ok) continue;
+                if (seen.Add(e.year + "\u0001" + e.id + "\u0001" + e.text)) r.Add(e);
+            }
+            r.Sort(EntryCmp);
+            _ofCache[ck] = r;
+            return r;
+        }
+
+        // ---------- 神鉴「谋 战」：计划与阴谋 / 战争 两本账（2026-12-21 加） ----------
+        // 数据全在编年条目里（plot_start/plot_end、war_start/war_end），这里把它们配成「一件事」：
+        //   阴谋：同一场谋划的起意与了结按 eid 的 A:<key> 归键；同键里按「谋划者+名目」就近配对（后起先了）。
+        //   战争：同一对交战国（两名字排序做键）的开战与和议先后配对（后开先和）。
+        // 跨线合并会带出同一年同一事的重影：人、名目、年月、结局全同的并成一条。
+        // 旧档的 eid / ename 可能残缺（plot eid 曾为空、war ename 是「A 与 B」整串），全部有回退。
+
+        internal class PlotRec
+        {
+            public string key = "", who = "", pname = "", target = "";
+            public int sy = -1, sm = -1, ey = -1, em = -1;
+            public int state;                 // 0 未竟 / 1 事成 / 2 事败
+            public int times = 1, ok, fail, open;   // 同一人同一名目并成一段后：凡几段、成/败/未竟各几（2026-12-22）
+            public List<Entry> evs = new List<Entry>();
+            internal string Sig() { return who + "|" + pname + "|" + target + "|" + sy + "|" + sm + "|" + ey + "|" + em + "|" + state + "|" + times; }
+        }
+        internal class WarRec
+        {
+            public string key = "", a = "", b = "";
+            public int sy = -1, sm = -1, ey = -1, em = -1;
+            public bool ended;
+            public int line;                  // 瞬态：仅建账时按线配对用
+            public List<Entry> evs = new List<Entry>();
+            internal string Sig() { return a + "|" + b + "|" + sy + "|" + sm + "|" + ey + "|" + em; }
+        }
+        static List<PlotRec> _plotRecs;
+        static List<WarRec> _warRecs;
+        static int _mzCount = -1;
+        static object _mzFirst;
+
+        /// <summary>条目表变了（回载合并 / 追加）才重建两本账；只比条目数与首条引用，每帧调用也便宜。</summary>
+        static void TouchMouZhan()
+        {
+            object first = Entries.Count > 0 ? (object)Entries[0] : null;
+            if (_mzCount == Entries.Count && ReferenceEquals(first, _mzFirst) && _plotRecs != null && _warRecs != null) return;
+            _mzCount = Entries.Count; _mzFirst = first;
+            _plotRecs = BuildPlotRecs();
+            _warRecs = BuildWarRecs();
+        }
+        internal static List<PlotRec> PlotRecs { get { TouchMouZhan(); return _plotRecs; } }
+        internal static List<WarRec> WarRecs { get { TouchMouZhan(); return _warRecs; } }
+
+        static string CutBetween(string s, string a, string b)
+        {
+            if (string.IsNullOrEmpty(s)) return "";
+            int i = s.IndexOf(a, StringComparison.Ordinal);
+            if (i < 0) return "";
+            i += a.Length;
+            int j = s.IndexOf(b, i, StringComparison.Ordinal);
+            if (j < 0) return "";
+            return s.Substring(i, j - i).Trim();
+        }
+
+        internal static int EntryCmpSeq(Entry a, Entry b)
+        {
+            int c = EntryCmp(a, b);
+            if (c != 0) return c;
+            return a.seq.CompareTo(b.seq);
+        }
+
+        static bool PlotIsEnd(Entry e)
+        {
+            if (e.id == "plot_end") return true;
+            if (e.id == "plot_start") return false;
+            if (!string.IsNullOrEmpty(e.tpl)) return e.tpl.IndexOf("plot_end", StringComparison.Ordinal) >= 0;
+            return (e.text ?? "").IndexOf("所谋", StringComparison.Ordinal) >= 0;
+        }
+
+        /// <summary>年×12+月，用于比先后（缺月份按 1 月算，缺年份返回 0）。</summary>
+        static int PlotYm(int y, int m)
+        {
+            if (y < 0) return 0;
+            if (m < 1) m = 1; else if (m > 12) m = 12;
+            return y * 12 + m;
+        }
+        // 聚类窗口（2026-12-22）：同一人同一名目，下一段起意距上一段了结（或最后记载）在此月数内 → 并作一段。
+        // 阴谋三年：跨线重影、连续多年反复施同一法术（Eke 泡泡护盾 256→294 十几条）都并成一条「凡 N 次」。
+        // 战争六年：同一对交战国的开战/和议在不同世界线里年份参差，六年内视作同一场战事的反复记载。
+        const int PlotMergeGap = 36;
+        const int WarMergeGap = 72;
+
+        static List<PlotRec> BuildPlotRecs()
+        {
+            List<Entry> es = new List<Entry>();
+            for (int i = 0; i < Entries.Count; i++)
+            {
+                Entry e = Entries[i];
+                // 只收真阴谋：同 cat 下还有联盟等条目（cat=war 里有 alliance_*），不能按 cat 一锅端
+                bool hit = e.id == "plot_start" || e.id == "plot_end" ||
+                           (!string.IsNullOrEmpty(e.tpl) && e.tpl.StartsWith("plot_", StringComparison.Ordinal));
+                if (hit) es.Add(e);
+            }
+            es.Sort(EntryCmpSeq);
+            // 配对按「线 + A:key」（2026-12-22）：跨线合并后不同世界线的 A: 编号会撞车，
+            // 混在一起配对会张冠李戴（一条线的起意配到另一条线的了结）。先按线各配各的，再跨线聚类。
+            Dictionary<string, List<PlotRec>> open = new Dictionary<string, List<PlotRec>>();
+            List<PlotRec> raw = new List<PlotRec>();
+            for (int i = 0; i < es.Count; i++)
+            {
+                Entry e = es[i];
+                string txt = e.text ?? "";
+                bool isEnd = PlotIsEnd(e);
+                // 归键：eid 里的 A: 段；没有就退到「(年,月,谋划者)」——旧档 plot eid 曾为空
+                string key = "";
+                if (!string.IsNullOrEmpty(e.eid))
+                {
+                    string[] tk = e.eid.Split('|');
+                    for (int k = 0; k < tk.Length; k++)
+                        if (tk[k].StartsWith("A:", StringComparison.Ordinal)) { key = tk[k]; break; }
+                }
+                // 正文：「第 N 年，X月。谁 图谋「名目」…」「谁 所谋「名目」事成/事败…」
+                string who = CutBetween(txt, "。", " 图谋");
+                if (who.Length == 0) who = CutBetween(txt, "。", " 所谋");
+                if (who.Length == 0 && !string.IsNullOrEmpty(e.ename))
+                {
+                    string en = e.ename;
+                    int bar = en.IndexOf('|');
+                    if (bar == 0) en = en.Substring(1);
+                    else if (bar > 0) en = en.Substring(0, bar);
+                    who = en.Trim();
+                }
+                if (key.Length == 0) key = "seed:" + e.year + ":" + e.month + ":" + who;
+                string pn = CutBetween(txt, "「", "」");
+                string tg = CutBetween(txt, "所图在 ", "。");
+                int cm = tg.IndexOf('，');
+                if (cm >= 0) tg = tg.Substring(0, cm).Trim();
+                string okey = e.line + "|" + key;
+                List<PlotRec> st;
+                if (!open.TryGetValue(okey, out st)) { st = new List<PlotRec>(); open[okey] = st; }
+                if (!isEnd)
+                {
+                    PlotRec r = new PlotRec();
+                    r.key = key; r.who = who; r.pname = pn; r.sy = e.year; r.sm = e.month; r.state = 0;
+                    r.times = 1; r.open = 1;
+                    r.evs.Add(e);
+                    raw.Add(r); st.Add(r);
+                }
+                else
+                {
+                    int state = !string.IsNullOrEmpty(e.tpl)
+                        ? (e.tpl.IndexOf("ok", StringComparison.OrdinalIgnoreCase) >= 0 ? 1
+                          : e.tpl.IndexOf("fail", StringComparison.OrdinalIgnoreCase) >= 0 ? 2 : 0)
+                        : 0;
+                    if (state == 0) state = txt.IndexOf("事败", StringComparison.Ordinal) >= 0 ? 2 : 1;
+                    PlotRec hit = null;
+                    for (int k = st.Count - 1; k >= 0; k--)
+                        if (st[k].who == who && st[k].pname == pn) { hit = st[k]; break; }
+                    if (hit == null && st.Count > 0) hit = st[st.Count - 1];
+                    if (hit != null)
+                    {
+                        st.Remove(hit);
+                        hit.ey = e.year; hit.em = e.month; hit.state = state;
+                        hit.ok = state == 1 ? 1 : 0; hit.fail = state == 2 ? 1 : 0; hit.open = state == 0 ? 1 : 0;
+                        if (tg.Length > 0 && hit.target.Length == 0) hit.target = tg;
+                        hit.evs.Add(e);
+                    }
+                    else
+                    {
+                        PlotRec r = new PlotRec();
+                        r.key = key; r.who = who; r.pname = pn; r.target = tg; r.ey = e.year; r.em = e.month; r.state = state;
+                        r.times = 1;
+                        r.ok = state == 1 ? 1 : 0; r.fail = state == 2 ? 1 : 0; r.open = state == 0 ? 1 : 0;
+                        r.evs.Add(e);
+                        raw.Add(r);
+                    }
+                }
+            }
+
+            // 聚类（2026-12-22）：同一谋划者、同一名目，下一段起意 <= 上一段最晚记载 + PlotMergeGap → 并作一段。
+            // 结局就高：有过一次事成即「事成」，否则有败即「事败」，全无了结才「未竟」；成/败/未竟各自计数写进 words。
+            Dictionary<string, List<PlotRec>> byWho = new Dictionary<string, List<PlotRec>>();
+            for (int i = 0; i < raw.Count; i++)
+            {
+                PlotRec r = raw[i];
+                string gk = r.who + "\u0001" + r.pname;
+                List<PlotRec> g;
+                if (!byWho.TryGetValue(gk, out g)) { g = new List<PlotRec>(); byWho[gk] = g; }
+                g.Add(r);
+            }
+            List<PlotRec> res = new List<PlotRec>();
+            foreach (KeyValuePair<string, List<PlotRec>> kv in byWho)
+            {
+                List<PlotRec> g = kv.Value;
+                g.Sort(delegate (PlotRec x, PlotRec y)
+                {
+                    int xt = x.sy >= 0 ? PlotYm(x.sy, x.sm) : PlotYm(x.ey, x.em);
+                    int yt = y.sy >= 0 ? PlotYm(y.sy, y.sm) : PlotYm(y.ey, y.em);
+                    if (xt != yt) return xt.CompareTo(yt);
+                    int xe = x.ey >= 0 ? PlotYm(x.ey, x.em) : xt, ye = y.ey >= 0 ? PlotYm(y.ey, y.em) : yt;
+                    return xe.CompareTo(ye);
+                });
+                PlotRec cur = null;
+                int maxEnd = 0;
+                for (int i = 0; i < g.Count; i++)
+                {
+                    PlotRec r = g[i];
+                    int stT = r.sy >= 0 ? PlotYm(r.sy, r.sm) : PlotYm(r.ey, r.em);
+                    int enT = r.ey >= 0 ? PlotYm(r.ey, r.em) : stT;
+                    int cand = stT > enT ? stT : enT;
+                    if (cur == null || stT > maxEnd + PlotMergeGap)
+                    {
+                        cur = new PlotRec();
+                        cur.who = r.who; cur.pname = r.pname; cur.key = r.key;
+                        cur.times = 0; cur.ok = 0; cur.fail = 0; cur.open = 0;
+                        res.Add(cur);
+                        maxEnd = 0;
+                    }
+                    if (cand > maxEnd) maxEnd = cand;
+                    cur.times += r.times;
+                    cur.ok += r.ok; cur.fail += r.fail; cur.open += r.open;
+                    if (r.sy >= 0 && (cur.sy < 0 || PlotYm(r.sy, r.sm) < PlotYm(cur.sy, cur.sm))) { cur.sy = r.sy; cur.sm = r.sm; }
+                    if (r.ey >= 0 && (cur.ey < 0 || PlotYm(r.ey, r.em) > PlotYm(cur.ey, cur.em))) { cur.ey = r.ey; cur.em = r.em; }
+                    if (cur.target.Length == 0 && r.target.Length > 0) cur.target = r.target;
+                    for (int k = 0; k < r.evs.Count; k++) cur.evs.Add(r.evs[k]);
+                }
+            }
+            for (int i = 0; i < res.Count; i++)
+            {
+                PlotRec r = res[i];
+                r.state = r.ok > 0 ? 1 : (r.fail > 0 ? 2 : 0);
+            }
+            res.Sort(delegate (PlotRec x, PlotRec y)
+            {
+                int xy = x.sy >= 0 ? x.sy : x.ey, yy = y.sy >= 0 ? y.sy : y.ey;
+                if (xy != yy) return yy.CompareTo(xy);
+                int xm = x.sy >= 0 ? x.sm : x.em, ym = y.sy >= 0 ? y.sm : y.em;
+                return ym.CompareTo(xm);
+            });
+            return res;
+        }
+
+        /// <summary>战事条目的「双方」：新条 ename 是 "A|B"；旧条是 "A 与 B" 或 "A 向世间宣战" 整串。
+        /// 拿不到就退回正文（「…。A 与 B 开战。」）。</summary>
+        static void SplitWarSides(Entry e, out string a, out string b)
+        {
+            a = ""; b = "";
+            string en = e.ename ?? "";
+            string[] p = en.Split('|');
+            if (p.Length >= 2 && p[0].Trim().Length > 0 && p[1].Trim().Length > 0)
+            { a = p[0].Trim(); b = p[1].Trim(); return; }
+            string txt = e.text ?? "";
+            int dot = txt.IndexOf('。');
+            string body = dot >= 0 ? txt.Substring(dot + 1).Trim() : txt.Trim();
+            string[] sufs = { " 开战。", " 罢兵言和。", " 开战", " 罢兵言和", "。", "." };
+            for (int i = 0; i < sufs.Length; i++)
+                if (body.EndsWith(sufs[i], StringComparison.Ordinal)) { body = body.Substring(0, body.Length - sufs[i].Length).Trim(); break; }
+            for (int pass = 0; pass < 2; pass++)
+            {
+                string cand = pass == 0 ? (p.Length >= 1 ? p[0].Trim() : "") : body;
+                if (cand.Length == 0) continue;
+                if (cand.EndsWith("向世间宣战", StringComparison.Ordinal))
+                { a = cand.Substring(0, cand.Length - 5).Trim(); b = "世间"; return; }
+                int iy = cand.IndexOf(" 与 ", StringComparison.Ordinal);
+                if (iy > 0) { a = cand.Substring(0, iy).Trim(); b = cand.Substring(iy + 3).Trim(); return; }
+            }
+            a = body; b = "";
+        }
+
+        static bool WarIsEnd(Entry e)
+        {
+            if (e.id == "war_end") return true;
+            if (e.id == "war_start") return false;
+            if (!string.IsNullOrEmpty(e.tpl)) return e.tpl.IndexOf("war_end", StringComparison.Ordinal) >= 0;
+            return (e.text ?? "").IndexOf("罢兵言和", StringComparison.Ordinal) >= 0;
+        }
+
+        static List<WarRec> BuildWarRecs()
+        {
+            List<Entry> es = new List<Entry>();
+            for (int i = 0; i < Entries.Count; i++)
+            {
+                Entry e = Entries[i];
+                // 只收战事本身（cat=war 里还混着 alliance_new / diplomacy_war_ended 等，不能按 cat 一锅端）；
+                // diplomacy_war_started（补录的宣战）tpl 是 war_start，照收。
+                bool hit = e.id == "war_start" || e.id == "war_end" || e.tpl == "war_start" || e.tpl == "war_end";
+                if (hit) es.Add(e);
+            }
+            es.Sort(EntryCmpSeq);
+            // 按「线 + 交战国对」配对（2026-12-22）：跨线合并后，一条线的开战会配到另一条线的和议（一场战配出两个假和议）。
+            Dictionary<string, List<WarRec>> open = new Dictionary<string, List<WarRec>>();
+            List<WarRec> raw = new List<WarRec>();
+            for (int i = 0; i < es.Count; i++)
+            {
+                Entry e = es[i];
+                string a, b; SplitWarSides(e, out a, out b);
+                if (a.Length == 0 && b.Length == 0) continue;
+                string key = string.CompareOrdinal(a, b) <= 0 ? a + "|" + b : b + "|" + a;
+                bool isEnd = WarIsEnd(e);
+                string okey = e.line + "|" + key;
+                List<WarRec> st;
+                if (!open.TryGetValue(okey, out st)) { st = new List<WarRec>(); open[okey] = st; }
+                if (!isEnd)
+                {
+                    // 同一对、同一年（或相邻一年：补录与现录常差一岁）还在打的 = 同一战的跨线重影，只并条目不另开一本账
+                    WarRec same = null;
+                    for (int k = 0; k < st.Count; k++)
+                        if (st[k].sy == e.year || st[k].sy == e.year - 1) { same = st[k]; break; }
+                    if (same != null) { same.evs.Add(e); continue; }
+                    WarRec r = new WarRec();
+                    r.key = key; r.a = a; r.b = b; r.sy = e.year; r.sm = e.month; r.line = e.line;
+                    r.evs.Add(e); raw.Add(r); st.Add(r);
+                }
+                else
+                {
+                    // 同一条线里同一年已有和议的同对记录 = 重影
+                    WarRec same = null;
+                    for (int k = 0; k < raw.Count; k++)
+                        if (raw[k].line == e.line && raw[k].key == key && raw[k].ended && raw[k].ey == e.year) { same = raw[k]; break; }
+                    if (same != null) { same.evs.Add(e); continue; }
+                    if (st.Count > 0)
+                    {
+                        WarRec r = st[st.Count - 1]; st.RemoveAt(st.Count - 1);
+                        r.ey = e.year; r.em = e.month; r.ended = true; r.evs.Add(e);
+                        if (r.a.Length == 0) r.a = a;
+                        if (r.b.Length == 0) r.b = b;
+                    }
+                    else
+                    {
+                        WarRec r = new WarRec();
+                        r.key = key; r.a = a; r.b = b; r.ey = e.year; r.em = e.month; r.ended = true; r.line = e.line;
+                        r.evs.Add(e); raw.Add(r);
+                    }
+                }
+            }
+            // 聚类（2026-12-22）：同一对交战国，下一段起意/和议距上一段了结（或最后记载）不超过 WarMergeGap → 同一场战事。
+            // Lore 与 Axe Of No Gek 的 6 条和议（156–165）并成一条；血盟与 Lore 的几轮并成一条 162→204。
+            Dictionary<string, List<WarRec>> byPair = new Dictionary<string, List<WarRec>>();
+            for (int i = 0; i < raw.Count; i++)
+            {
+                WarRec r = raw[i];
+                List<WarRec> g;
+                if (!byPair.TryGetValue(r.key, out g)) { g = new List<WarRec>(); byPair[r.key] = g; }
+                g.Add(r);
+            }
+            List<WarRec> all = new List<WarRec>();
+            foreach (KeyValuePair<string, List<WarRec>> kv in byPair)
+            {
+                List<WarRec> g = kv.Value;
+                g.Sort(delegate (WarRec x, WarRec y)
+                {
+                    int xt = x.sy >= 0 ? PlotYm(x.sy, x.sm) : PlotYm(x.ey, x.em);
+                    int yt = y.sy >= 0 ? PlotYm(y.sy, y.sm) : PlotYm(y.ey, y.em);
+                    if (xt != yt) return xt.CompareTo(yt);
+                    int xe = x.ey >= 0 ? PlotYm(x.ey, x.em) : xt, ye = y.ey >= 0 ? PlotYm(y.ey, y.em) : yt;
+                    return xe.CompareTo(ye);
+                });
+                WarRec cur = null;
+                int maxEnd = 0;
+                for (int i = 0; i < g.Count; i++)
+                {
+                    WarRec r = g[i];
+                    int stT = r.sy >= 0 ? PlotYm(r.sy, r.sm) : PlotYm(r.ey, r.em);
+                    int enT = r.ey >= 0 ? PlotYm(r.ey, r.em) : stT;
+                    int cand = stT > enT ? stT : enT;
+                    if (cur == null || stT > maxEnd + WarMergeGap)
+                    {
+                        cur = new WarRec();
+                        cur.key = r.key; cur.a = r.a; cur.b = r.b;
+                        all.Add(cur);
+                        maxEnd = 0;
+                    }
+                    if (cand > maxEnd) maxEnd = cand;
+                    if (r.sy >= 0 && (cur.sy < 0 || PlotYm(r.sy, r.sm) < PlotYm(cur.sy, cur.sm))) { cur.sy = r.sy; cur.sm = r.sm; }
+                    if (r.ey >= 0 && (cur.ey < 0 || PlotYm(r.ey, r.em) > PlotYm(cur.ey, cur.em))) { cur.ey = r.ey; cur.em = r.em; cur.ended = true; }
+                    if (cur.a.Length == 0) cur.a = r.a;
+                    if (cur.b.Length == 0) cur.b = r.b;
+                    for (int k = 0; k < r.evs.Count; k++) cur.evs.Add(r.evs[k]);
+                }
+            }
+            all.Sort(delegate (WarRec x, WarRec y)
+            {
+                int xy = x.sy >= 0 ? x.sy : x.ey, yy = y.sy >= 0 ? y.sy : y.ey;
+                if (xy != yy) return yy.CompareTo(xy);
+                int xm = x.sy >= 0 ? x.sm : x.em, ym = y.sy >= 0 ? y.sm : y.em;
+                return ym.CompareTo(xm);
+            });
+            return all;
+        }
+
+        /// <summary>战事里「对面那一方」的名字：把自己（本名/旧名）从快照里剔掉，剩下的就是对手。</summary>
+        internal static string OpponentOf(Entry e, Registry.Row kr)
+        {
+            if (e == null || kr == null) return "";
+            List<string> mine = new List<string>();
+            if (!string.IsNullOrEmpty(kr.name)) mine.Add(kr.name);
+            for (int i = 0; i < kr.alias.Count; i++)
+                if (!string.IsNullOrEmpty(kr.alias[i]) && !mine.Contains(kr.alias[i])) mine.Add(kr.alias[i]);
+            string[] ps = (e.ename ?? "").Split('|');
+            for (int i = 0; i < ps.Length; i++)
+            {
+                string p = ps[i].Trim();
+                if (p.Length == 0) continue;
+                if (p.EndsWith(" 向世间宣战", StringComparison.Ordinal))
+                {
+                    string who = p.Substring(0, p.Length - 6).Trim();
+                    if (mine.Contains(who)) return "世间";
+                    continue;
+                }
+                int w = p.IndexOf(" 与 ", StringComparison.Ordinal);
+                if (w > 0)
+                {
+                    string a = p.Substring(0, w).Trim(), b = p.Substring(w + 3).Trim();
+                    if (mine.Contains(a)) return b;
+                    if (mine.Contains(b)) return a;
+                    continue;
+                }
+                if (!mine.Contains(p)) return p;
+            }
+            return "";
         }
 
         static string BioReason(string id, string body)
@@ -6529,7 +7162,7 @@ namespace ChronicleClaw
 
             // ---- 第二遍：全部事件按 eid（无 eid 按名字）合并 ----
             int needTenurePct = CfgInt("notable_tenure");
-            if (needTenurePct <= 0) needTenurePct = 40;
+            if (needTenurePct <= 0) needTenurePct = 60;
             int needKills = CfgInt("notable_kills");
             int needLevel = CfgInt("notable_level");
             if (needKills <= 0) needKills = 50;
@@ -6629,9 +7262,13 @@ namespace ChronicleClaw
             }
 
             // ---- 第三遍：按栏目收人 ----
-            // 国王：在位 >= 本族寿命的 notable_tenure%（默认 40%），或亡国之君 / 受神眷 / 达击杀等级门槛。
-            // 其余：城主·军团长→「领袖」；受神眷→「神眷」；击杀达标→「勇士」；
-            // 再按原版「有趣的生物」指标各取前 12 名：强者(等级)/长寿(寿数)/富豪(钱财)/多子(子女)/名望(声望)。
+            // 国王：在位 >= 本族寿命的 notable_tenure%（默认 60%），或亡国之君 / 受神眷。
+            // 2026-12-22 收紧：① 默认比例 40%→60%；② 寿命未知的王（不在活档案里的历代君主）按百岁计
+            //   ——原按 60 岁算，在位 24 年即入册，国王栏一度 27/39；③ 不再凭等级/击杀越级入国王栏，
+            //   未达标的王若身负异术/巨富/多子/高名，可经下面各栏（强者/富豪/多子/名望/长寿）入册。
+            // 领袖：城主·军团长不再逢录必收，须有可称之处（等级 ≥ 4 / 击杀 ≥ 5 / 名望 ≥ 50）。
+            // 其余：受神眷→「神眷」；击杀达标→「勇士」；寿逾七成→「长寿」；
+            // 再按原版「有趣的生物」指标各取前若干名（2026-12-22 收紧富豪/多子/名望；人少的强者/长寿保持原标准）。
             List<BioRow> all = new List<BioRow>(byKey.Values);
             List<BioRow> pool = new List<BioRow>();
             for (int i = 0; i < all.Count; i++)
@@ -6640,26 +7277,29 @@ namespace ChronicleClaw
                 bool isKing = b.title == "王" || b.role == "国王";
                 if (isKing)
                 {
-                    int life = b.life > 0 ? b.life : 60;
+                    int life = b.life > 0 ? b.life : 100;
                     int needReign = Math.Max(1, (int)Math.Round(life * needTenurePct / 100.0));
-                    if (b.lastKing || b.miracle || b.tenure >= needReign ||
-                        (b.kills >= 0 && b.kills >= needKills) || (b.level >= 0 && b.level >= needLevel))
+                    if (b.lastKing || b.miracle || b.tenure >= needReign)
                     {
                         b.cats.Add("king");
                         if (b.reason.Length == 0) b.reason = "在位 " + b.tenure.ToString("N0") + " 年";
+                        continue;
                     }
-                    continue;
                 }
-                if (b.role == "城主" || b.role == "军团长") { b.cats.Add("leader"); if (b.reason.Length == 0) b.reason = b.role; }
+                if (b.role == "城主" || b.role == "军团长")
+                {
+                    bool worthy = b.level >= 4 || b.kills >= 5 || b.renown >= 50;
+                    if (worthy) { b.cats.Add("leader"); if (b.reason.Length == 0) b.reason = b.role; }
+                }
                 if (b.miracle) { b.cats.Add("miracle"); if (b.reason.Length == 0) b.reason = "受神眷顾"; }
                 if (b.kills >= 0 && b.kills >= needKills) { b.cats.Add("warrior"); if (b.reason.Length == 0) b.reason = "击杀 " + b.kills; }
                 if (b.life > 0 && b.age >= 0 && b.age * 4 >= b.life * 3) { b.cats.Add("longevity"); if (b.reason.Length == 0) b.reason = "寿逾本族之七成"; }
                 pool.Add(b);
             }
             TopBioCat(pool, "strong", 12, 5, delegate (BioRow b) { return b.level; });
-            TopBioCat(pool, "wealthy", 12, 1, delegate (BioRow b) { return b.money; });
-            TopBioCat(pool, "fertile", 12, 2, delegate (BioRow b) { return b.children; });
-            TopBioCat(pool, "renowned", 12, 1, delegate (BioRow b) { return b.renown; });
+            TopBioCat(pool, "wealthy", 8, 200, delegate (BioRow b) { return b.money; });
+            TopBioCat(pool, "fertile", 8, 4, delegate (BioRow b) { return b.children; });
+            TopBioCat(pool, "renowned", 8, 100, delegate (BioRow b) { return b.renown; });
 
             string[] prio = { "king", "leader", "miracle", "warrior", "strong", "longevity", "wealthy", "fertile", "renowned" };
             for (int i = 0; i < all.Count; i++)
@@ -6952,6 +7592,7 @@ namespace ChronicleClaw
             en.tpl = tpl;
             en.x = px; en.y = py;
             en.seq = Seq;
+            en.line = _lineIndex;
             Entries.Add(en);
             if (Entries.Count > 3000) Entries.RemoveAt(0);
             LastMessage = "记录中 · 已录 " + Recorded + " 条";
@@ -7177,21 +7818,93 @@ namespace ChronicleClaw
             return s.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", " ").Replace("\r", " ");
         }
 
-        internal static void Flush()
+        internal static void Flush() { Flush(false); }
+
+        /// <summary>durable=true：无视 fsync 设置，强制把 jsonl / WAL / 当前卷的内容都推给磁盘。</summary>
+        static void Flush(bool durable)
         {
             try
             {
                 lock (_flushLock)
                 {
-                    if (_jsonl != null) { _jsonl.Flush(); ((FileStream)_jsonl.BaseStream).Flush(CfgBool("fsync")); }
-                    if (_wal != null) { _wal.Flush(); ((FileStream)_wal.BaseStream).Flush(CfgBool("fsync")); }
-                    if (_chap != null) _chap.Flush();
+                    bool fs = durable || CfgBool("fsync");
+                    if (_jsonl != null) { _jsonl.Flush(); ((FileStream)_jsonl.BaseStream).Flush(fs); }
+                    if (_wal != null) { _wal.Flush(); ((FileStream)_wal.BaseStream).Flush(fs); }
+                    if (_chap != null) { _chap.Flush(); if (durable) ((FileStream)_chap.BaseStream).Flush(true); }
                     _walSince = 0;
                     _dirty = false;
                 }
             }
             catch (Exception e) { Debug.LogWarning("[ChronicleClaw] Flush: " + e.Message); }
         }
+
+        // ---------- 「立即刷写」：回执（2026-12-21） ----------
+        // 平时 Emit 0.5 秒节流、后台线程每秒 Flush、活档案 20 秒落一次，所以单喊一句 Flush()
+        // 等于什么都没发生、界面也无从判断。这里改成「真的把该落的都落一遍 + 回一句人话」。
+        static string _flushNote = "";
+        internal static string FlushNote { get { return _flushNote ?? ""; } }
+
+        static string FlushTr(string zh, string en, string ru)
+        {
+            I18n.Lang l = I18n.Current;
+            if (l == I18n.Lang.En) return en;
+            if (l == I18n.Lang.Ru) return ru;
+            return zh;
+        }
+
+        internal static string FlushNow()
+        {
+            string note;
+            try
+            {
+                if (string.IsNullOrEmpty(LineDir) || _jsonl == null)
+                {
+                    note = FlushTr("尚未进入世界，暂无可刷写的内容。",
+                                   "Not in a world yet — nothing to flush.",
+                                   "Мир ещё не загружен — записывать нечего.");
+                    _flushNote = note;
+                    return note;
+                }
+                string t = DateTime.Now.ToString("HH:mm:ss");
+                Flush(true);                       // ① 强制 fsync：jsonl / WAL / 当前卷
+                Registry.Save();                   // ② 神鉴活档案（平时 20 秒才落一次）
+                bool idx = CfgBool("millennium");
+                if (idx) RebuildMillenniumIndex(); // ③ 千年索引是派生文件，平时只在换千年/换线时重造
+                SaveSpeciesSeen();                 // ④ 物种名册
+                SaveNotable();
+
+                string size = "";
+                try
+                {
+                    string f = Path.Combine(LineDir, "events.jsonl");
+                    if (File.Exists(f))
+                    {
+                        long len = new FileInfo(f).Length;
+                        size = len >= 1024 ? (len / 1024.0).ToString("0.0") + " KB" : len + " B";
+                    }
+                }
+                catch { }
+                // 「已录 N 条」是整本书（含旧线并进来的）；字节数只是本线 events.jsonl 这个文件，写清楚免得对不上
+                string sizeSeg = string.IsNullOrEmpty(size) ? "" : "events.jsonl " + size;
+                if (I18n.Current == I18n.Lang.En)
+                    note = "✓ Flushed " + t + (sizeSeg.Length > 0 ? " · line " + sizeSeg : "") + " · " + Recorded + " entries" + (idx ? " · index rebuilt" : "");
+                else if (I18n.Current == I18n.Lang.Ru)
+                    note = "✓ Записано " + t + (sizeSeg.Length > 0 ? " · " + sizeSeg + " линии" : "") + " · записей: " + Recorded + (idx ? " · индекс пересобран" : "");
+                else
+                    note = "✓ 已刷写 " + t + (sizeSeg.Length > 0 ? " · 本线 " + sizeSeg : "") + " · 已录 " + Recorded + " 条" + (idx ? " · 千年索引已重建" : "");
+                Debug.Log("[ChronicleClaw] FlushNow · " + note);
+            }
+            catch (Exception e)
+            {
+                note = FlushTr("刷写失败：" + e.Message, "Flush failed: " + e.Message, "Ошибка записи: " + e.Message);
+                Debug.LogWarning("[ChronicleClaw] FlushNow: " + e);
+            }
+            _flushNote = note;
+            return note;
+        }
+
+        /// <summary>仅供测试/复位：清掉上次刷写回执。</summary>
+        internal static void ClearFlushNote() { _flushNote = ""; }
 
         internal static void Shutdown()
         {
@@ -7237,11 +7950,46 @@ namespace ChronicleClaw
         }
 
         // ---------- 值得记录生死的物种（玩家投放过的） ----------
-
+        // 2026-12-21 修（作者：世界内螃蟹写的内容过多）：这里原先默认塞着 "crab"，
+        // 于是任何世界从开局起就把野生螃蟹当成「玩家投放过的物种」——没人用过神力，
+        // 书里却是「螃蟹 现身于此世。」+ 每年「螃蟹 死 N 只。」（实测 508 年 21 条里占 10 条）。
+        // 现在默认表只留神力 Boss 蟹斯拉；其余物种一律等 PowerHook 真的投放（MarkNotable）才入册，
+        // 并随本线 notable.txt 落盘（重启/另起一线不再丢）。
         static readonly HashSet<string> _notable = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            "crabzilla", "crab"
+            "crabzilla"
         };
+        static bool _notableLoaded;
+        static string NotablePath { get { return Path.Combine(LineDir, "notable.txt"); } }
+
+        static void LoadNotable()
+        {
+            _notable.Clear();
+            _notable.Add("crabzilla");
+            _notableLoaded = true;
+            try
+            {
+                if (!string.IsNullOrEmpty(LineDir) && File.Exists(NotablePath))
+                    foreach (string ln in File.ReadAllLines(NotablePath, Encoding.UTF8))
+                    {
+                        string s = ln.Trim();
+                        if (s.Length > 0) _notable.Add(s);
+                    }
+            }
+            catch { }
+        }
+
+        static void SaveNotable()
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(LineDir)) return;
+                List<string> ids = new List<string>(_notable);
+                ids.Sort(StringComparer.OrdinalIgnoreCase);
+                File.WriteAllLines(NotablePath, ids.ToArray(), Encoding.UTF8);
+            }
+            catch { }
+        }
 
         // 蟹斯拉这类唯一神造生物：物种计数受 unit_cap、瞬间消失/自爆清尸影响，
         // 额外按 Actor id 跟踪存活，下一轮从存活表消失时必落一条。
@@ -7256,7 +8004,11 @@ namespace ChronicleClaw
 
         internal static void MarkNotable(string speciesId)
         {
-            if (!string.IsNullOrEmpty(speciesId)) _notable.Add(speciesId);
+            if (string.IsNullOrEmpty(speciesId)) return;
+            if (!_notableLoaded) LoadNotable();
+            if (!_notable.Add(speciesId)) return;
+            SaveNotable();
+            Debug.Log("[ChronicleClaw] 投放物种登记 · " + speciesId + " → notable.txt");
         }
 
         internal static int LawCount { get { return _laws.Count; } }
@@ -7269,6 +8021,20 @@ namespace ChronicleClaw
             string s = string.IsNullOrEmpty(_listError) ? LastMessage : LastMessage + " · " + _listError;
             return string.IsNullOrEmpty(_crashNote) ? s : s + " · " + _crashNote;
         }
+
+        // ---------- 自检专用只读访问器（SelfTest.cs，2026-12-21） ----------
+        internal static bool WriterOpen { get { return _jsonl != null; } }
+        internal static bool Settling { get { return _settleUntil > 0f && UnityEngine.Time.realtimeSinceStartup < _settleUntil; } }
+        internal static string CrashNote { get { return _crashNote ?? ""; } }
+        internal static int KingdomCount { get { return _king.Count; } }
+        internal static int CityCount { get { return _city.Count; } }
+        internal static int WarCount { get { return _wars.Count; } }
+        internal static int AllianceCount { get { return _allianceSig.Count; } }
+        internal static int ArmyCount { get { return _armySig.Count; } }
+        internal static int BookCount { get { return _bookSig.Count; } }
+        internal static int PlotCount { get { return _plots.Count; } }
+        internal static string LawError { get { return _lawError ?? ""; } }
+        internal static string UnitError { get { return _unitError ?? ""; } }
 
         /// <summary>给面板与自检用的一行体检：三条新建路径到底通不通。</summary>
         internal static string ProbeLine()

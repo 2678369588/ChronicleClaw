@@ -80,7 +80,8 @@ namespace ChronicleClaw
             /// 存在属性表里而不是新加 TSV 列，旧档案读回来不会错位。</summary>
             public bool Keep { get { return Get("keep") == "1"; } }
 
-            /// <summary>峰值只增不减：低水位不写，避免看着人数回落就以为历史被改。</summary>
+            /// <summary>峰值只增不减：低水位不写，避免看着人数回落就以为历史被改。
+            /// 2026-12-21：峰值刷新时顺手记下「哪一年」（pky_&lt;key&gt;），国史要写「极盛：城 5（第 88 年）」。</summary>
             public void Bump(string key, int val)
             {
                 if (val < 0) return;
@@ -88,10 +89,17 @@ namespace ChronicleClaw
                 {
                     if (peak[i].k != key) continue;
                     int old;
-                    if (!int.TryParse(peak[i].v, out old) || val > old) peak[i].v = val.ToString();
+                    if (!int.TryParse(peak[i].v, out old) || val > old) { peak[i].v = val.ToString(); MarkPeakYear(key); }
                     return;
                 }
                 peak.Add(new KeyVal(key, val.ToString()));
+                MarkPeakYear(key);
+            }
+
+            void MarkPeakYear(string key)
+            {
+                int y = GameBridge.Year;
+                if (y >= 0) Set("pky_" + key, y.ToString());
             }
 
             public void AddAlias(string n)
@@ -334,12 +342,16 @@ namespace ChronicleClaw
             string key = "K:" + id;
             Row r = GetOrAdd(key, KindKingdom, "");
             int y = GameBridge.Year;
-            if (r.first < 0) r.first = y;
+            bool fresh = r.first < 0;
+            if (fresh) r.first = y;
             if (y >= 0) r.last = y;
             r.state = StateAlive;
             r.death = -1;
             r.AddAlias(r.name);
             if (!string.IsNullOrEmpty(name)) r.name = name;
+            // 开国之君：这条档案头一回见到时就记下当时的王（以后再换王也不改它）。
+            // 旧档（升级前已建行的王国）没有这个键，界面退回「可考首王」。
+            if (fresh && !string.IsNullOrEmpty(king)) r.Set("founder", king);
             r.Set("king", king);
             r.Set("cities", cities.ToString());
             r.Set("clan", clan);
@@ -426,6 +438,19 @@ namespace ChronicleClaw
             if (r == null || members < 0) return;
             r.Set("members", members.ToString());
             r.Bump("members", members);
+            _dirty = true;
+            _ver++;
+        }
+
+        /// <summary>设值并刷新峰值（2026-12-21 加）：语言的「言者数」要像 members 一样有峰值年份，
+        /// 群体纪略才写得出「极盛时言者 N 人（第 Y 年）」。</summary>
+        internal static void SetAttrBump(string id, string key, int val)
+        {
+            if (val < 0 || string.IsNullOrEmpty(id)) return;
+            Row r;
+            if (!_rows.TryGetValue(id, out r) || r == null) return;
+            r.Set(key, val.ToString());
+            r.Bump(key, val);
             _dirty = true;
             _ver++;
         }

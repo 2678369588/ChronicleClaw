@@ -101,6 +101,21 @@ namespace ChronicleClaw
                     Debug.Log("[ChronicleClaw] harness: 装备/跟随诊断结束");
                     return;
                 }
+                // 投放神力自测：_powertest.on 里写神力 id（如 crab / wolf），F8 投一次就返回。
+                // 只验证「玩家投放物种 → MarkNotable → notable.txt → 现身/死亡」这条通道（2026-12-21）。
+                if (File.Exists(Path.Combine(Chronicler.RootDir, "_powertest.on")))
+                {
+                    string pid = "";
+                    try { pid = File.ReadAllText(Path.Combine(Chronicler.RootDir, "_powertest.on")).Trim(); } catch { }
+                    if (pid.Length == 0) pid = "crab";
+                    object pbox = GameBridge.MapBox();
+                    object ptile = pbox == null ? null : FindPopulatedTile();
+                    if (ptile == null && pbox != null) ptile = FindTile(pbox);
+                    if (pbox == null || ptile == null) { Debug.LogWarning("[ChronicleClaw] harness: powertest 取不到 MapBox/WorldTile"); return; }
+                    TestPower(pbox, ptile, pid);
+                    Debug.Log("[ChronicleClaw] harness: powertest " + pid + " 结束 · notable=" + Chronicler.IsNotable(pid));
+                    return;
+                }
             }
             object box = GameBridge.MapBox();
             if (box == null) { Debug.LogWarning("[ChronicleClaw] harness: MapBox 为空"); return; }
