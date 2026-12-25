@@ -23,6 +23,7 @@ namespace ChronicleClaw
         internal static string LineDir = "";
         /// <summary>当前线标签，如 line_02（神鉴与档案都用它标「这是第几线」）。</summary>
         internal static string LineTag { get { return "line_" + _lineIndex.ToString("00"); } }
+        internal static int CurrentLineIndex { get { return _lineIndex; } }
         internal static string LastMessage = "尚未开始";
         internal static int Recorded;
         internal static long Seq;
@@ -668,43 +669,29 @@ namespace ChronicleClaw
 
         // ---------- 初始化 ----------
 
+        static readonly StringBuilder _initSegSb = new StringBuilder(512);
+        static long _initSegT0;
+        static void InitSegMark(string name)
+        {
+            long n = System.Diagnostics.Stopwatch.GetTimestamp();
+            if (_initSegSb.Length > 0) _initSegSb.Append(' ');
+            _initSegSb.Append(name).Append('=').Append(MsBetween(_initSegT0, n).ToString("0.0"));
+            _initSegT0 = n;
+        }
+
         internal static void Init()
         {
             try
             {
+                _initSegSb.Length = 0;
+                _initSegT0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                long _initAllT0 = _initSegT0;
                 string gameRoot = Path.GetDirectoryName(Application.dataPath.TrimEnd('\\', '/'));
                 RootDir = Path.Combine(gameRoot, "ChronicleClaws");
                 HistoryRootDir = Path.Combine(RootDir, "WorldHistory");
                 Directory.CreateDirectory(RootDir);
                 Directory.CreateDirectory(HistoryRootDir);
-                MigrateAllLegacyWorldDirs();
-
-                // 异常中断提示：正常退出会删掉 _running；还在就说明上次没走 Shutdown。
-                try
-                {
-                    string run = Path.Combine(RootDir, "_running");
-                    if (File.Exists(run))
-                    {
-                        if (string.IsNullOrEmpty(_crashNote) && CfgBool("crash_notice"))
-                            _crashNote = "上次异常中断，已恢复至第 " + GameBridge.Year + " 年";
-                        File.Delete(run);
-                    }
-                    File.WriteAllText(run, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
-                }
-                catch { }
-
                 GameBridge.Init();
-                DeathHook.Install();
-                // 旧版自检产物（_selfcheck.txt / _夜晚自检.md）退役：现统一由 SelfTest 写 _自检报告.md。
-                // 旧文件里还是「世界日志通道 未找到」那套基于已废弃通道的过时告警，留在目录里只会误导，启动时清掉。
-                try
-                {
-                    string legacy1 = Path.Combine(RootDir, "_selfcheck.txt");
-                    if (File.Exists(legacy1)) File.Delete(legacy1);
-                    string legacy2 = Path.Combine(RootDir, "_夜晚自检.md");
-                    if (File.Exists(legacy2)) File.Delete(legacy2);
-                }
-                catch { }
 
                 // 门槛：地图已装载 + 世界名非空 + 年份已可读。
                 // 载入过程中（读图约 12 秒）世界名已经出现、年份仍是 -1，若此时初始化，
@@ -714,13 +701,48 @@ namespace ChronicleClaw
                     LastMessage = "等待世界载入…（地图=" + (GameBridge.MapOk ? "已装载" : "无") +
                                   " · 名=" + (string.IsNullOrEmpty(GameBridge.WorldName) ? "空" : GameBridge.WorldName) +
                                   " · 年=" + GameBridge.Year + "）";
+                    // 读图等待期后台预读历史 jsonl 进 _historyFileCache（缓存自带长度与写入时间校验），
+                    // 正式 Init 时 LoadHistory 直接命中缓存，免去主线程集中解析的卡顿尖峰。
+                    PrewarmHistoryInBackground();
                     return;
                 }
+
+                if (!_initOneTimeDone)
+                {
+                    _initOneTimeDone = true;
+                    MigrateAllLegacyWorldDirs();
+                    // 异常中断提示：正常退出会删掉 _running；还在就说明上次没走 Shutdown。
+                    // 只在年份就绪后处理一次：此前每次 1.5s 重试都删写 _running，会把第二次重试误判成「上次异常中断」且年份是 -1。
+                    try
+                    {
+                        string run = Path.Combine(RootDir, "_running");
+                        if (File.Exists(run))
+                        {
+                            if (string.IsNullOrEmpty(_crashNote) && CfgBool("crash_notice"))
+                                _crashNote = "上次异常中断，已恢复至第 " + GameBridge.Year + " 年";
+                            File.Delete(run);
+                        }
+                        File.WriteAllText(run, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
+                    }
+                    catch { }
+                    DeathHook.Install();
+                    // 旧版自检产物（_selfcheck.txt / _夜晚自检.md）退役：现统一由 SelfTest 写 _自检报告.md。
+                    try
+                    {
+                        string legacy1 = Path.Combine(RootDir, "_selfcheck.txt");
+                        if (File.Exists(legacy1)) File.Delete(legacy1);
+                        string legacy2 = Path.Combine(RootDir, "_夜晚自检.md");
+                        if (File.Exists(legacy2)) File.Delete(legacy2);
+                    }
+                    catch { }
+                }
+                InitSegMark("gbDeath");
 
                 string world = Sanitize(GameBridge.WorldName);
                 WorldDir = ResolveWorldDir(world);
                 WriteWorldInfo();
                 LoadSettings();
+                InitSegMark("worldInfoCfg");
                 PickLine();
                 if (_forceNewLine)
                 {
@@ -731,16 +753,21 @@ namespace ChronicleClaw
                 }
                 Directory.CreateDirectory(LineDir);
                 OpenFiles();
+                InitSegMark("openFiles");
                 WriteMeta(null, null);
                 Registry.Load(LineDir);          // 活档案，只认本线（跨线会串身份）
                 LoadSpeciesSeen();               // 已现身过的物种（每条线只记一次「现身」）
                 LoadNotable();                   // 玩家投放过的物种（本线 notable.txt；没投过就只有蟹斯拉）
+                InitSegMark("regMeta");
                 // 首次装 mod（这个世界一条记录都没有）时，把游戏自带历史库的残存记录补进书；
                 // 已有记录的世界绝不补，避免和此前逐条记下的事件重复。
                 Backfill();
+                InitSegMark("backfill");
                 LoadHistory();          // 把同世界所有旧线的条目并进书页（否则重启后看着像历史丢了）
+                InitSegMark("loadHist");
                 RebuildMillenniumIndex();
                 _maxYear = LastYear(Path.Combine(LineDir, "events.jsonl"));
+                InitSegMark("idxLastYr");
                 if (GameBridge.Year > _maxYear) _maxYear = GameBridge.Year;
                 _rewindLogged = false;
                 Debug.Log("[ChronicleClaw] Init _maxYear=" + _maxYear + " · year=" + GameBridge.Year + " · " + LineDir);
@@ -750,6 +777,7 @@ namespace ChronicleClaw
                     _crashNote = "上次异常中断，已恢复至第 " + GameBridge.Year.ToString("N0") + " 年";
 
                 Baseline();
+                InitSegMark("baseline");
                 // 载入存档时「年份可读」早于「王国/城市/群体/单位列表装配完毕」：
                 // 此刻 Baseline 拍到的是半张表，1.5 秒后首轮差分就会把整个世界当成刚诞生（又一轮「立国 / 现于世间」）。
                 // 所以给一段静默期：期内不差分，期满清空全部「上一帧」状态重做基线。
@@ -757,10 +785,14 @@ namespace ChronicleClaw
 
                 // 每局第一次进入世界时，把游戏内容清单倒出来一份（只读）
                 if (!GameDumper.Done) GameDumper.DumpAll();
+                InitSegMark("dumpAll");
 
                 // 神力钩子：世界就绪后再挂，确保神力资产已加载
                 PowerHook.Install();
+                InitSegMark("powerHook");
 
+                Debug.Log("[ChronicleClaw] Init分段(ms) " + _initSegSb.ToString() + " · total=" +
+                          MsBetween(_initAllT0, System.Diagnostics.Stopwatch.GetTimestamp()).ToString("0.0"));
                 LastMessage = "记录中 · " + world + " · line_" + _lineIndex.ToString("00");
                 Debug.Log("[ChronicleClaw] Init OK · " + world + " · line_" + _lineIndex.ToString("00") +
                           " · 第 " + GameBridge.Year + " 年 · dna=" + GameBridge.LifeDna);
@@ -769,6 +801,84 @@ namespace ChronicleClaw
             {
                 LastMessage = "初始化失败：" + e.Message;
                 Debug.LogError("[ChronicleClaw] Init: " + e);
+            }
+        }
+
+        static bool _initOneTimeDone;
+        static int _prewarmBusy;
+        static string _prewarmDir = "";
+        static float _prewarmAt = -999f;
+
+        // 仅在主菜单/读图 Year<0 等待期触发；后台线程只做纯文件 IO 与线程安全的 ParseEntry（[ThreadStatic] 缓冲），
+        // 绝不碰 Unity API 或 GameBridge 状态。写入前与正式读取前都按 (长度, LastWriteTimeUtc) 校验，旧文件被追写会自动重读。
+        static void PrewarmHistoryInBackground()
+        {
+            try
+            {
+                if (!GameBridge.MapOk || string.IsNullOrEmpty(GameBridge.WorldName)) return;
+                float now = UnityEngine.Time.realtimeSinceStartup;
+                string wd = Path.Combine(HistoryRootDir, Sanitize(GameBridge.WorldName));
+                if (_prewarmDir == wd && now - _prewarmAt < 4f) return;
+                if (!Directory.Exists(wd)) return;
+                if (System.Threading.Interlocked.CompareExchange(ref _prewarmBusy, 1, 0) != 0) return;
+                _prewarmDir = wd;
+                _prewarmAt = now;
+                System.Threading.Tasks.Task.Run(delegate
+                {
+                    try { PrewarmHistoryFiles(wd); }
+                    catch { }
+                    finally { System.Threading.Interlocked.Exchange(ref _prewarmBusy, 0); }
+                });
+            }
+            catch { System.Threading.Interlocked.Exchange(ref _prewarmBusy, 0); }
+        }
+
+        static void PrewarmHistoryFiles(string wd)
+        {
+            string[] dirs = Directory.GetDirectories(wd, "line_*");
+            Array.Sort(dirs, StringComparer.Ordinal);
+            for (int d = 0; d < dirs.Length; d++)
+            {
+                string f = Path.Combine(dirs[d], "events.jsonl");
+                if (!File.Exists(f)) continue;
+                int lno = LineNoFromDir(dirs[d]);
+                try
+                {
+                    FileInfo fi = new FileInfo(f);
+                    long flen = fi.Length;
+                    long wticks = fi.LastWriteTimeUtc.Ticks;
+                    lock (_historyFileCache)
+                    {
+                        FileEntryCache ce0;
+                        if (_historyFileCache.TryGetValue(f, out ce0) && ce0.items != null && ce0.length == flen && ce0.writeTicks == wticks)
+                            continue;
+                    }
+                    List<Entry> parsed = new List<Entry>();
+                    using (FileStream fs = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                    {
+                        flen = fs.Length;
+                        using (StreamReader rd = new StreamReader(fs, Encoding.UTF8))
+                        {
+                            string ln;
+                            while ((ln = rd.ReadLine()) != null)
+                            {
+                                Entry e = ParseEntry(ln);
+                                if (e != null) { e.line = lno; parsed.Add(e); }
+                            }
+                        }
+                    }
+                    long w2 = File.GetLastWriteTimeUtc(f).Ticks;
+                    FileEntryCache ce = new FileEntryCache();
+                    ce.length = flen;
+                    ce.writeTicks = w2;
+                    ce.items = parsed;
+                    lock (_historyFileCache)
+                    {
+                        if (_historyFileCache.Count < 128 || _historyFileCache.ContainsKey(f))
+                            _historyFileCache[f] = ce;
+                    }
+                }
+                catch { }
             }
         }
 
@@ -902,6 +1012,7 @@ namespace ChronicleClaw
         /// <summary>读档回退：不覆盖旧卷，另起一条世界线。</summary>
         static void Branch(string why)
         {
+            ResetScanSlices();
             CloseWriters();
 
             int prev = _maxYear;
@@ -1347,6 +1458,7 @@ namespace ChronicleClaw
                 {
                     Thread.Sleep(1000);
                     try { Flush(); } catch { }
+                    if (DiagOn()) { try { FlushSliceDiag(); } catch { } }
                 }
             });
             _flushThread.IsBackground = true;
@@ -1599,7 +1711,35 @@ namespace ChronicleClaw
         // 以前 Entries 只装「本次会话写下的」，重启后旧线条目在磁盘上、书页里看不见，
         // 作者以为是历史丢了。这里一次读全（按年/月排序），新条目照常追加。
 
+        // 性能：按文件 (长度, 最后写入 UTC 时间) 缓存解析后的历史条目；换线/重开不再把全部旧线 events.jsonl 重读重解析。
+        // 每次返回独立 CloneEntry 副本（17 字段全拷，字符串不可变可共享），all 的元素与顺序与原版逐文件逐行追加完全一致。
+        sealed class FileEntryCache
+        {
+            public long length = -1;
+            public long writeTicks = -1;
+            public List<Entry> items;
+        }
+        static readonly Dictionary<string, FileEntryCache> _historyFileCache = new Dictionary<string, FileEntryCache>(StringComparer.OrdinalIgnoreCase);
+
+        static Entry CloneEntry(Entry e)
+        {
+            return new Entry
+            {
+                year = e.year, month = e.month, hasDate = e.hasDate,
+                cat = e.cat, id = e.id, body = e.body, text = e.text,
+                eid = e.eid, ename = e.ename, sp = e.sp, src = e.src, tpl = e.tpl,
+                x = e.x, y = e.y, seq = e.seq, line = e.line
+            };
+        }
+
         static void LoadHistory()
+        {
+            long _lhT0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            try { LoadHistoryInner(); }
+            finally { WarnSlowBlock("LoadHistory", _lhT0); }
+        }
+
+        static void LoadHistoryInner()
         {
             try
             {
@@ -1609,28 +1749,75 @@ namespace ChronicleClaw
                 string[] dirs = Directory.GetDirectories(WorldDir, "line_*");
                 Array.Sort(dirs, StringComparer.Ordinal);
 
-                List<Entry> all = new List<Entry>();
+                long _lhAll0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                int _lhGcStart = System.GC.CollectionCount(0);
+                List<string> filePaths = new List<string>(dirs.Length);
+                List<int> fileLnos = new List<int>(dirs.Length);
                 for (int d = 0; d < dirs.Length; d++)
                 {
                     string f = Path.Combine(dirs[d], "events.jsonl");
                     if (!File.Exists(f)) continue;
-                    int lno = LineNoFromDir(dirs[d]);
-                    try
+                    filePaths.Add(f);
+                    fileLnos.Add(LineNoFromDir(dirs[d]));
+                }
+                int fc = filePaths.Count;
+                FileEntryCache[] results = new FileEntryCache[fc];
+                string[] errs = new string[fc];
+                long _parT0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                System.Threading.Tasks.Parallel.For(0, fc,
+                    new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = 8 },
+                    delegate (int fi)
                     {
-                        using (FileStream fs = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
-                        using (StreamReader rd = new StreamReader(fs, Encoding.UTF8))
+                        string f = filePaths[fi];
+                        int lno = fileLnos[fi];
+                        try
                         {
-                            string ln;
-                            while ((ln = rd.ReadLine()) != null)
+                            FileEntryCache ce;
+                            using (FileStream fs = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
                             {
-                                Entry e = ParseEntry(ln);
-                                if (e != null) { e.line = lno; all.Add(e); }
+                                long flen = fs.Length;
+                                long wticks = File.GetLastWriteTimeUtc(f).Ticks;
+                                lock (_historyFileCache)
+                                {
+                                    if (_historyFileCache.TryGetValue(f, out ce) && ce.items != null && ce.length == flen && ce.writeTicks == wticks)
+                                    {
+                                        results[fi] = ce;
+                                        return;
+                                    }
+                                }
+                                List<Entry> parsed = new List<Entry>();
+                                using (StreamReader rd = new StreamReader(fs, Encoding.UTF8))
+                                {
+                                    string ln;
+                                    while ((ln = rd.ReadLine()) != null)
+                                    {
+                                        Entry e = ParseEntry(ln);
+                                        if (e != null) { e.line = lno; parsed.Add(e); }
+                                    }
+                                }
+                                ce = new FileEntryCache();
+                                ce.length = flen;
+                                ce.writeTicks = wticks;
+                                ce.items = parsed;
+                                lock (_historyFileCache) { _historyFileCache[f] = ce; }
+                                results[fi] = ce;
                             }
                         }
-                    }
-                    catch (Exception ex) { Debug.LogWarning("[ChronicleClaw] LoadHistory 读 " + f + " 失败: " + ex.Message); }
+                        catch (Exception ex) { errs[fi] = ex.Message; }
+                    });
+                double _lhParMs = MsBetween(_parT0, System.Diagnostics.Stopwatch.GetTimestamp());
+
+                List<Entry> all = new List<Entry>();
+                for (int fi = 0; fi < fc; fi++)
+                {
+                    if (errs[fi] != null) { Debug.LogWarning("[ChronicleClaw] LoadHistory 读 " + filePaths[fi] + " 失败: " + errs[fi]); continue; }
+                    FileEntryCache ce = results[fi];
+                    if (ce == null || ce.items == null) continue;
+                    List<Entry> items = ce.items;
+                    for (int k = 0; k < items.Count; k++) all.Add(CloneEntry(items[k]));
                 }
 
+                long _sortT0 = System.Diagnostics.Stopwatch.GetTimestamp();
                 all.Sort(delegate (Entry a, Entry b)
                 {
                     if (a.year != b.year) return a.year.CompareTo(b.year);
@@ -1640,13 +1827,18 @@ namespace ChronicleClaw
 
                 // 去重：多条世界线里会留下「同一个世界重启/读档时又记了一遍」的完全相同的条目
                 // （典型：宗教「Ifity」现于世间 在第 129 年晚夏月连记 6 次）。文件不改，只在并进书页时合并。
+                double _lhSortMs = MsBetween(_sortT0, System.Diagnostics.Stopwatch.GetTimestamp());
+                long _dedT0 = System.Diagnostics.Stopwatch.GetTimestamp();
                 List<Entry> uniq = new List<Entry>(all.Count);
                 HashSet<string> seen = new HashSet<string>();
                 int dup = 0;
+                StringBuilder keySb = new StringBuilder(256);
                 for (int i = 0; i < all.Count; i++)
                 {
                     Entry e = all[i];
-                    string k = e.year + "\u0001" + e.month + "\u0001" + e.id + "\u0001" + e.text;
+                    keySb.Length = 0;
+                    keySb.Append(e.year).Append('\u0001').Append(e.month).Append('\u0001').Append(e.id).Append('\u0001').Append(e.text);
+                    string k = keySb.ToString();
                     if (!seen.Add(k)) { dup++; continue; }
                     uniq.Add(e);
                 }
@@ -1670,8 +1862,16 @@ namespace ChronicleClaw
 
                 int skip = Math.Max(0, uniq.Count - 3000);
                 for (int i = skip; i < uniq.Count; i++) Entries.Add(uniq[i]);
+                double _lhDedupMs = MsBetween(_dedT0, System.Diagnostics.Stopwatch.GetTimestamp());
                 Recorded = uniq.Count;
+                long _lg0 = System.Diagnostics.Stopwatch.GetTimestamp();
                 Debug.Log("[ChronicleClaw] LoadHistory · " + uniq.Count + " 条 · 来自 " + dirs.Length + " 条线 · 合并重复 " + dup + " 条 + 重影 " + dup2 + " 条");
+                double _lhLogMs = MsBetween(_lg0, System.Diagnostics.Stopwatch.GetTimestamp());
+                Debug.Log("[ChronicleClaw] LoadHistory分段(ms) parReadParse=" + _lhParMs.ToString("0.0") +
+                          " log=" + _lhLogMs.ToString("0.0") +
+                          " sort=" + _lhSortMs.ToString("0.0") + " dedup=" + _lhDedupMs.ToString("0.0") +
+                          " allLines=" + all.Count + " gc0=+" + (System.GC.CollectionCount(0) - _lhGcStart) +
+                          " total=" + MsBetween(_lhAll0, System.Diagnostics.Stopwatch.GetTimestamp()).ToString("0.0"));
             }
             catch (Exception e) { Debug.LogWarning("[ChronicleClaw] LoadHistory: " + e.Message); }
         }
@@ -1689,6 +1889,13 @@ namespace ChronicleClaw
             catch { }
             return 0;
         }
+
+        [ThreadStatic] static StringBuilder _peTextSb;
+        static readonly StringBuilder _subSigSb = new StringBuilder(512);
+        [ThreadStatic] static StringBuilder _jsSb;
+        [ThreadStatic] static StringBuilder _pvSb;
+        [ThreadStatic] static List<string> _pvToks;
+        [ThreadStatic] static List<string> _pvVals;
 
         /// <summary>解析 events.jsonl 的一行：{"seq","year","month","cat","id","text"}。</summary>
         static Entry ParseEntry(string ln)
@@ -1714,7 +1921,8 @@ namespace ChronicleClaw
                 }
 
                 int ts = it + 8;
-                StringBuilder sb = new StringBuilder();
+                StringBuilder sb = _peTextSb ?? (_peTextSb = new StringBuilder(512));
+                sb.Length = 0;
                 for (int i = ts; i < ln.Length; i++)
                 {
                     char c = ln[i];
@@ -1774,7 +1982,8 @@ namespace ChronicleClaw
             while (p < end && s[p] != '"') p++;
             if (p >= end) return "";
             p++;
-            StringBuilder sb = new StringBuilder();
+            StringBuilder sb = _jsSb ?? (_jsSb = new StringBuilder(256));
+            sb.Length = 0;
             for (; p < end; p++)
             {
                 char c = s[p];
@@ -1805,8 +2014,8 @@ namespace ChronicleClaw
             if (p >= end) return "";
             bool isObj = s[p] == '{';
             char close = isObj ? '}' : ']';
-            List<string> toks = new List<string>();
-            StringBuilder sb = new StringBuilder();
+            List<string> toks = _pvToks ?? (_pvToks = new List<string>(8)); toks.Clear();
+            StringBuilder sb = _pvSb ?? (_pvSb = new StringBuilder(256)); sb.Length = 0;
             bool inStr = false, esc = false;
             for (p++; p < end; p++)
             {
@@ -1822,11 +2031,13 @@ namespace ChronicleClaw
                 if (!inStr && c == close) break;
                 if (inStr) sb.Append(c);
             }
-            List<string> vals = new List<string>();
+            List<string> vals = _pvVals ?? (_pvVals = new List<string>(8)); vals.Clear();
             // 对象形如 {"a":"K:1","b":"K:2"}：奇数下标才是值；数组全是值。
             for (int k = 0; k < toks.Count; k++)
                 if (!isObj || (k & 1) == 1) vals.Add(toks[k]);
-            return string.Join("|", vals.ToArray());
+            sb.Length = 0;   // toks 已存独立字符串，复用 sb 直接拼出与 string.Join("|", ...) 完全一致的结果
+            for (int k = 0; k < vals.Count; k++) { if (k > 0) sb.Append('|'); sb.Append(vals[k]); }
+            return sb.ToString();
         }
 
         static int ReadInt(string s, int from)
@@ -1847,35 +2058,96 @@ namespace ChronicleClaw
         static int _chapYear = -1;
         static string _eraVolumeId = "";
         static int _eraVolumeStart = -1;
+        static string _eraVolumeName = "";
+        static string _chapPathLineDir = "";
+        static readonly Dictionary<string, string> _chapPathByKey = new Dictionary<string, string>();
+        static readonly Dictionary<string, string> _chapKeyByPath = new Dictionary<string, string>();
 
-        /// <summary>纪元换了要不要另起一卷：短于 50 年并入上一卷，够长才另起。</summary>
+        static string EraDisplayName(string eraId)
+        {
+            string n = GameBridge.EraName();
+            if (string.IsNullOrEmpty(n)) n = eraId;
+            return n;
+        }
+
+        /// <summary>纪元换了要不要另起一卷：短于阈值并入当前卷（沿用当前卷的纪元标题与起始年），够长才另起。</summary>
         static void NoteEra(int year, string era)
         {
             if (string.IsNullOrEmpty(era)) return;
             if (_eraVolumeId == era && _eraVolumeStart >= 0) return;
             if (_eraVolumeId.Length > 0 && _eraVolumeStart >= 0 &&
-                year - _eraVolumeStart < Math.Max(0, CfgInt("era_merge"))) return;
+                year - _eraVolumeStart < Math.Max(0, CfgInt("era_merge")))
+            {
+                // 并入当前卷：_eraVolumeId/_eraVolumeStart/_eraVolumeName 全部不动，
+                // ChapterKey/ChapterTitle 因此与已打开的卷完全一致，不会另起无起始年的 era:<id> 新文件。
+                if (string.IsNullOrEmpty(_eraVolumeName)) _eraVolumeName = EraDisplayName(_eraVolumeId);
+                return;
+            }
             _eraVolumeId = era;
             _eraVolumeStart = year;
+            _eraVolumeName = EraDisplayName(era);
+        }
+
+        /// <summary>自检用：验证短纪元并卷时 key/title 与当前卷同源、长纪元另起卷。只改内存静态字段并在 finally 还原，绝不写文件。</summary>
+        internal static bool DebugChapterCheck(out string msg)
+        {
+            string sId = _eraVolumeId, sName = _eraVolumeName;
+            int sStart = _eraVolumeStart;
+            try
+            {
+                int merge = CfgInt("era_merge");
+                _eraVolumeId = "selftest_a"; _eraVolumeStart = 100; _eraVolumeName = "SelftestVolA";
+                if (merge <= 1)
+                {
+                    // 配置关闭了合并：任意新纪元都应直接另起卷
+                    NoteEra(105, "selftest_b");
+                    bool ok0 = _eraVolumeId == "selftest_b" && ChapterKey(105).StartsWith("era:selftest_b:");
+                    msg = ok0 ? "era_merge<=1 direct split OK" : ("unexpected key " + ChapterKey(105));
+                    return ok0;
+                }
+                NoteEra(100 + Math.Max(1, merge - 1), "selftest_short_b");
+                string k1 = ChapterKey(100 + Math.Max(1, merge - 1));
+                string t1 = ChapterTitle(100 + Math.Max(1, merge - 1));
+                bool mergedOk = _eraVolumeId == "selftest_a" && k1 == "era:selftest_a:100" && t1.Contains("SelftestVolA") && t1.Contains("100");
+                if (!mergedOk) { msg = "merge mismatch key=" + k1 + " title=" + t1; return false; }
+
+                NoteEra(100 + merge + 5, "selftest_long_c");
+                string k2 = ChapterKey(100 + merge + 5);
+                bool splitOk = _eraVolumeId == "selftest_long_c" && k2.StartsWith("era:selftest_long_c:");
+                if (!splitOk) { msg = "split mismatch key=" + k2; return false; }
+
+                // 固定百年模式下 Century key 仍正常
+                msg = "merge key/title consistent (" + k1 + "); split OK (" + k2 + ")";
+                return true;
+            }
+            catch (Exception ex) { msg = ex.GetType().Name + ": " + ex.Message; return false; }
+            finally
+            {
+                _eraVolumeId = sId; _eraVolumeStart = sStart; _eraVolumeName = sName;
+            }
+        }
+
+        static int ChapterSegStart(int year, int vstart)
+        {
+            int span = year - vstart;
+            int splitAt = Math.Max(100, CfgInt("era_split"));
+            if (span > splitAt)
+            {
+                int step = Math.Max(1, splitAt / 2);
+                return vstart + (span / step) * step;
+            }
+            return vstart;
         }
 
         static string ChapterKey(int year)
         {
-            string era = CfgText("chapter_mode") == "固定百年" ? "" : GameBridge.EraId();
-            if (!string.IsNullOrEmpty(era))
+            string eraGame = CfgText("chapter_mode") == "固定百年" ? "" : GameBridge.EraId();
+            string vid = !string.IsNullOrEmpty(_eraVolumeId) ? _eraVolumeId : eraGame;
+            if (!string.IsNullOrEmpty(vid))
             {
-                if (_eraVolumeStart >= 0 && _eraVolumeId == era)
-                {
-                    int span = year - _eraVolumeStart;
-                    int splitAt = Math.Max(100, CfgInt("era_split"));
-                    if (span > splitAt)
-                    {
-                        int split = _eraVolumeStart + (span / (splitAt / 2)) * (splitAt / 2);
-                        return "era:" + _eraVolumeId + ":" + split;
-                    }
-                    return "era:" + _eraVolumeId + ":" + _eraVolumeStart;
-                }
-                return "era:" + era;
+                int vstart = _eraVolumeStart >= 0 ? _eraVolumeStart : Math.Max(0, year);
+                int seg = ChapterSegStart(year, vstart);
+                return "era:" + vid + ":" + seg;
             }
             int len = Math.Max(10, CfgInt("chapter_years"));
             int b = year <= 0 ? 0 : (year / len) * len;
@@ -1884,21 +2156,22 @@ namespace ChronicleClaw
 
         static string ChapterTitle(int year)
         {
-            string era = CfgText("chapter_mode") == "固定百年" ? "" : GameBridge.EraId();
-            if (!string.IsNullOrEmpty(era))
+            string eraGame = CfgText("chapter_mode") == "固定百年" ? "" : GameBridge.EraId();
+            string vid = !string.IsNullOrEmpty(_eraVolumeId) ? _eraVolumeId : eraGame;
+            if (!string.IsNullOrEmpty(vid))
             {
-                string n = GameBridge.EraName();
-                if (string.IsNullOrEmpty(n)) n = era;
-                int start = _eraVolumeStart >= 0 ? _eraVolumeStart : year;
-                int span = year - start;
+                string n = _eraVolumeName;
+                if (string.IsNullOrEmpty(n)) n = EraDisplayName(vid);
+                int vstart = _eraVolumeStart >= 0 ? _eraVolumeStart : Math.Max(0, year);
+                int span = year - vstart;
                 int splitAt = Math.Max(100, CfgInt("era_split"));
                 if (span > splitAt)
                 {
-                    int step = splitAt / 2;
-                    int b = start + (span / step) * step;
+                    int step = Math.Max(1, splitAt / 2);
+                    int b = ChapterSegStart(year, vstart);
                     return n + " · 第 " + b.ToString("N0") + "–" + (b + step - 1).ToString("N0") + " 年";
                 }
-                if (start >= 0 && span > 0) return n + " · 自第 " + start.ToString("N0") + " 年起";
+                if (vstart >= 0 && span > 0) return n + " · 自第 " + vstart.ToString("N0") + " 年起";
                 return n;
             }
             int len = Math.Max(10, CfgInt("chapter_years"));
@@ -1917,7 +2190,25 @@ namespace ChronicleClaw
             string dir = Path.Combine(LineDir, "卷");
             Directory.CreateDirectory(dir);
             string safe = Sanitize(title);
-            string path = Path.Combine(dir, safe + ".md");
+            if (_chapPathLineDir != LineDir)
+            {
+                _chapPathLineDir = LineDir;
+                _chapPathByKey.Clear();
+                _chapKeyByPath.Clear();
+            }
+            string path;
+            if (!_chapPathByKey.TryGetValue(key, out path))
+            {
+                path = Path.Combine(dir, safe + ".md");
+                string ownerKey;
+                if (_chapKeyByPath.TryGetValue(path, out ownerKey) && ownerKey != key)
+                {
+                    // 另一卷 key 已占用同名文件：加 key 后缀区分，绝不把两卷写进同一个 md
+                    path = Path.Combine(dir, safe + "_" + Sanitize(key) + ".md");
+                }
+                _chapPathByKey[key] = path;
+                _chapKeyByPath[path] = key;
+            }
             bool isNew = !File.Exists(path);
 
             _chap = new StreamWriter(new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.Read),
@@ -2029,6 +2320,7 @@ namespace ChronicleClaw
         /// 不这样做的话，新载入世界里的王国/城市/宗教/文化/氏族/联盟/计划/物种/神迹都会被当成「刚刚出现」再记一遍。</summary>
         static void RebaselineAfterReload()
         {
+            ResetScanSlices();
             _king.Clear();
             _city.Clear();
             _wars.Clear();
@@ -2038,7 +2330,7 @@ namespace ChronicleClaw
             _species.Clear(); _speciesDeathPending.Clear();
             _favorites.Clear(); _possessed.Clear(); _followed.Clear(); _favPrimed = false; ClearSpecialActors();
             _edits.Clear(); _subBirth.Clear(); _subLast.Clear(); _subBornAt.Clear();
-            _groupSig.Clear(); _groupTraitSig.Clear(); _groupNewSince.Clear(); _groupFirstSeen.Clear();
+            _groupSig.Clear(); _groupTraitSig.Clear(); _groupBsVals.Clear(); _groupNewSince.Clear(); _groupFirstSeen.Clear();
             _pendingRenames.Clear();
             _knownUids.Clear(); _actorProbed.Clear(); _quoteAt.Clear();   // 新载入的世界的同 id 未必是同一人
             Baseline();
@@ -2047,11 +2339,20 @@ namespace ChronicleClaw
         /// <summary>以当前状态为基线：既有世界不补写历史，避免一装 mod 就伪造过去。</summary>
         static void Baseline()
         {
+            long _blT0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            try { BaselineInner(); }
+            finally { WarnSlowBlock("Baseline", _blT0); }
+        }
+
+        static void BaselineInner()
+        {
+            ResetScanSlices();
             _lastYear = GameBridge.Year;
             _lastMonth = GameBridge.Month;
             _lastEra = GameBridge.EraId();
             _eraVolumeId = _lastEra;
             _eraVolumeStart = GameBridge.Year;
+            _eraVolumeName = string.IsNullOrEmpty(_lastEra) ? "" : EraDisplayName(_lastEra);
             ResetWorldLogState();                         // 新基线：图书/军队/世界提示重新静默对表
             Snapshot(_king, "kingdoms");
             Snapshot(_city, "cities");
@@ -2073,6 +2374,7 @@ namespace ChronicleClaw
 
         static void Restart()
         {
+            ResetScanSlices();
             CloseWriters();
 
             _king.Clear();
@@ -2116,6 +2418,7 @@ namespace ChronicleClaw
             _subBornAt.Clear();
             _groupSig.Clear();
             _groupTraitSig.Clear();
+            _groupBsVals.Clear();
             _groupNewSince.Clear();
             _groupFirstSeen.Clear();
             _groupDumpAt.Clear();
@@ -2145,6 +2448,9 @@ namespace ChronicleClaw
             _millennium = -1;
             _eraVolumeId = "";
             _eraVolumeStart = -1;
+            _eraVolumeName = "";
+            _chapPathByKey.Clear();
+            _chapKeyByPath.Clear();
             Seq = 0;
             WorldDir = "";
             LineDir = "";
@@ -2661,14 +2967,32 @@ namespace ChronicleClaw
                 object u = list[i];
                 if (u == null) continue;
                 long key = ActorKey(u);
-                alive.Add(key);
-                unitObjs[key] = u;
-                string name = ActorMetaName(u);
 
+                // 先读三个布尔标记位；只有最爱/附身/跟随或曾被追踪的单位才取名字、进映射表。
+                // （原实现给全部野怪先算一遍真名，800 只里 99% 最后都丢弃不用）
+                bool favB = false, pvB = false, folB = false;
+                try
+                {
+                    object fav0 = GameBridge.Call(u, "isFavorite");
+                    object pv0 = GameBridge.Get(u, "_has_status_possessed");
+                    favB = fav0 is bool && (bool)fav0;
+                    pvB = pv0 is bool && (bool)pv0;
+                    object fo = GameBridge.Call(u, "isCameraFollowingUnit");
+                    folB = fo is bool && (bool)fo;
+                }
+                catch { }
+
+                bool cared = favB || pvB;
+                bool wasTracked = _favorites.ContainsKey(key) || _possessed.ContainsKey(key);
+                // alive 只在遍历 _favorites / _possessed 时查询；unitObjs 只在 favNow/possNow/folNow/旧表中查
+                if (wasTracked) alive.Add(key);
+                if (!(cared || folB || wasTracked)) continue;
+                unitObjs[key] = u;
+
+                if (!cared && !folB) continue;
+
+                string name = ActorMetaName(u);
                 // 神垂青/降身的无名单位 → 赐名，让「神垂青 X」有真名可呼
-                object fav0 = GameBridge.Call(u, "isFavorite");
-                object pv0 = GameBridge.Get(u, "_has_status_possessed");
-                bool cared = (fav0 is bool && (bool)fav0) || (pv0 is bool && (bool)pv0);
                 if (cared && string.IsNullOrEmpty(ActorRealName(u)))
                 {
                     string gn = EnsureName(u);
@@ -2676,12 +3000,9 @@ namespace ChronicleClaw
                 }
                 if (string.IsNullOrEmpty(name)) name = "无名者";
 
-                if (fav0 is bool && (bool)fav0) favNow[key] = name;
-
-                if (pv0 is bool && (bool)pv0) possNow[key] = name;
-
-                object fo = GameBridge.Call(u, "isCameraFollowingUnit");
-                if (fo is bool && (bool)fo) folNow[key] = name;
+                if (favB) favNow[key] = name;
+                if (pvB) possNow[key] = name;
+                if (folB) folNow[key] = name;
             }
 
             // 开局/换档后的第一轮只立基线：已经「神垂青/附身/跟随」的单位不重报一遍
@@ -2753,6 +3074,8 @@ namespace ChronicleClaw
         static Dictionary<long, float> _subBornAt = new Dictionary<long, float>();
         // 基因编辑器状态（血脉通道的「圣痕」）：编辑器开着/刚关 15 秒内才允许血脉入史
         static Type _geneEditorType;
+        static Component _geneEditorComp;
+        static float _geneEditorSearchAt = -999f;
         static float _geneEditorSeen = -999f;
         // 本轮已经算过签名的亚种（每轮清空）——克隆雨几百只同亚种时省掉重复扫描
         static HashSet<long> _subRound = new HashSet<long>();
@@ -2782,33 +3105,83 @@ namespace ChronicleClaw
         // 因此王国通道只在对应编辑器打开前后的短窗口内落笔。
         static readonly Dictionary<string, float> _editorSeen = new Dictionary<string, float>();
         static float _editorScanAt = -999f;
+        static long _seRuns;
+        static double _seNativeSumMs, _seLoopSumMs;
+
+        // 编辑器类型判定缓存：每个 Type 只按原版字符串规则算一次 kind，扫描时 O(1) 查字典，
+        // 省去原版每 0.75s 对上万组件反复取 FullName + 10 次 IgnoreCase 子串查找的分配与耗时。
+        static readonly Dictionary<Type, string> _editorKindByType = new Dictionary<Type, string>();
+
+        static string EditorKindOfType(Type t)
+        {
+            if (t == null) return "";
+            string kind;
+            if (_editorKindByType.TryGetValue(t, out kind)) return kind;
+            kind = "";
+            try
+            {
+                string fn = t.FullName ?? "";
+                if (fn.IndexOf("Editor", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    fn.IndexOf("TraitsGrid", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    fn.IndexOf("SelectedContainerTraits", StringComparison.OrdinalIgnoreCase) >= 0)
+                    kind = EditorKindFromTypeName(fn);
+            }
+            catch { kind = ""; }
+            _editorKindByType[t] = kind;
+            return kind;
+        }
+
+        static readonly List<MonoBehaviour> _editorKnownComps = new List<MonoBehaviour>();
+        static float _editorDiscoverAt = -999f;
+        static long _seDiscRuns;
 
         static void ScanOpenEditors()
         {
             float now = UnityEngine.Time.realtimeSinceStartup;
             if (now - _editorScanAt < 0.75f) return;
             _editorScanAt = now;
+            long _seT0 = System.Diagnostics.Stopwatch.GetTimestamp();
             try
             {
-                MonoBehaviour[] comps = UnityEngine.Object.FindObjectsOfType<MonoBehaviour>();
-                if (comps == null) return;
-                for (int i = 0; i < comps.Length; i++)
+                // 编辑器窗口对象常驻 UI 层级（开关只是 SetActive）：每 5 秒做一次全场景发现补充新创建的窗口组件，
+                // 其余 0.75s 轮次只检查已缓存的几十个窗口组件的 isActiveAndEnabled，省去每 0.75s 扫上万个 MonoBehaviour。
+                bool discover = _editorDiscoverAt < 0f || now - _editorDiscoverAt >= 5f;
+                if (discover)
                 {
-                    MonoBehaviour c = comps[i];
-                    if (c == null || !c.isActiveAndEnabled) continue;
-                    string fn;
-                    try { fn = c.GetType().FullName ?? ""; } catch { continue; }
-                    if (fn.IndexOf("Editor", StringComparison.OrdinalIgnoreCase) < 0 &&
-                        fn.IndexOf("TraitsGrid", StringComparison.OrdinalIgnoreCase) < 0 &&
-                        fn.IndexOf("SelectedContainerTraits", StringComparison.OrdinalIgnoreCase) < 0)
-                        continue;
-                    string kind = EditorKindFromTypeName(fn);
-                    if (!string.IsNullOrEmpty(kind)) _editorSeen[kind] = now;
+                    _editorDiscoverAt = now;
+                    _seDiscRuns++;
+                    MonoBehaviour[] comps = UnityEngine.Object.FindObjectsByType<MonoBehaviour>(UnityEngine.FindObjectsSortMode.None);
+                    long _seT1 = System.Diagnostics.Stopwatch.GetTimestamp();
+                    _seNativeSumMs += MsBetween(_seT0, _seT1);
+                    _editorKnownComps.Clear();
+                    if (comps != null)
+                    {
+                        for (int i = 0; i < comps.Length; i++)
+                        {
+                            MonoBehaviour c = comps[i];
+                            if (c == null) continue;
+                            string kind = EditorKindOfType(c.GetType());
+                            if (kind.Length == 0) continue;
+                            _editorKnownComps.Add(c);
+                            if (c.isActiveAndEnabled) _editorSeen[kind] = now;
+                        }
+                    }
+                    _seLoopSumMs += MsBetween(_seT1, System.Diagnostics.Stopwatch.GetTimestamp());
+                    _seRuns++;
+                    return;
                 }
+                for (int i = 0; i < _editorKnownComps.Count; i++)
+                {
+                    MonoBehaviour c = _editorKnownComps[i];
+                    if (c == null || !c.isActiveAndEnabled) continue;
+                    string kind = EditorKindOfType(c.GetType());
+                    if (kind.Length > 0) _editorSeen[kind] = now;
+                }
+                _seLoopSumMs += MsBetween(_seT0, System.Diagnostics.Stopwatch.GetTimestamp());
+                _seRuns++;
             }
             catch { }
         }
-
         static string EditorKindFromTypeName(string fullName)
         {
             if (string.IsNullOrEmpty(fullName)) return "";
@@ -2830,10 +3203,20 @@ namespace ChronicleClaw
             return UnityEngine.Time.realtimeSinceStartup - t <= withinSeconds;
         }
 
+        static string UnitDisplayNameOrWuming(object u)
+        {
+            string s = ActorMetaName(u);
+            return string.IsNullOrEmpty(s) ? "无名者" : s;
+        }
+
+        static readonly StringBuilder _traitSigSb = new StringBuilder();
+        static readonly StringBuilder _equipSigSb = new StringBuilder();
+
         static string TraitSigOf(object u, out List<string> names)
         {
             names = new List<string>();
-            StringBuilder sb = new StringBuilder();
+            StringBuilder sb = _traitSigSb;
+            sb.Length = 0;
             object tr = GameBridge.Call(u, "getTraits");
             if (tr is IEnumerable)
             {
@@ -2851,12 +3234,13 @@ namespace ChronicleClaw
             return sb.ToString();
         }
 
-        static string[] SlotFields = { "helmet", "armor", "weapon", "boots", "ring", "amulet" };
+        static readonly string[] SlotFields = { "helmet", "armor", "weapon", "boots", "ring", "amulet" };
 
         static string EquipSigOf(object u, out List<string> items)
         {
             items = new List<string>();
-            StringBuilder sb = new StringBuilder();
+            StringBuilder sb = _equipSigSb;
+            sb.Length = 0;
             object eq = GameBridge.Get(u, "equipment");
             if (eq == null) return "";
             foreach (string slot in SlotFields)
@@ -2866,9 +3250,7 @@ namespace ChronicleClaw
                 object item = GameBridge.Get(s, "_item");
                 if (item == null) item = GameBridge.Get(s, "asset");
                 if (item == null) continue;
-                // 身份优先取**资产 id**（EquipmentAsset:ice_hammer），不是 Item 实例 id（getID()=流水号）：
-                // 实例 id 换一件同名装备就变，会把「换一把同样的锤子」误记成「神改装束」。
-                // 2026-12-20 实拍：item.getAsset() → EquipmentAsset，AssetId="ice_hammer"，AssetName="寒霜锤"。
+                // 身份优先取资产 id（EquipmentAsset:ice_hammer），不是 Item 实例 id（getID()=流水号）。
                 object asset = GameBridge.Call(item, "getAsset");
                 string id = asset == null ? "" : GameBridge.AssetId(asset);
                 if (string.IsNullOrEmpty(id) || IsDigits(id)) id = GameBridge.AssetId(item);
@@ -2911,48 +3293,282 @@ namespace ChronicleClaw
         struct SocField { public string Field, Join, Change, Leave; public string Tag;
             public SocField(string f, string j, string c, string l, string tag) { Field = f; Join = j; Change = c; Leave = l; Tag = tag; } }
 
+        static readonly SocField[] SocDefs = {
+            new SocField("religion",  "{0} 皈依 {1}。", "{0} 改宗 {1}。", "{0} 脱离 {1}，不知所信。", "relig"),
+            new SocField("culture",   "{0} 从 {1} 之俗。", "{0} 改从 {1} 之俗。", "{0} 弃 {1} 之俗。", "cult"),
+            new SocField("language",  "{0} 学会 {1}。", "{0} 改说 {1}。", "{0} 忘却 {1}。", "lang"),
+            new SocField("clan",      "{0} 入氏族 {1}。", "{0} 转入氏族 {1}。", "{0} 出氏族 {1}。", "clan"),
+            new SocField("family",    "{0} 归 {1} 一族。", "{0} 改归 {1} 一族。", "{0} 离 {1} 一族。", "family"),
+        };
+
+        // ---- 时间预算分片状态（跨帧推进一整轮，记录判据与一次性全量扫描完全一致）----
+        static bool _editSliceActive;
+        static readonly List<object> _editSliceUnits = new List<object>();
+        static int _editSlicePos;
+        static readonly HashSet<long> _editSliceAlive = new HashSet<long>();
+        static long _pollSliceT0;
+        static bool _pollSliceTiming;
+        static bool _roundActive;
+        static int _roundStage;
+        static bool _roundDoUnits;
+        const double FrameSliceBudgetMs = 3.0;
+
+        static double ElapsedSliceMs(long t0)
+        {
+            return (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * (1000.0 / System.Diagnostics.Stopwatch.Frequency);
+        }
+
+        internal static void WarnSlowBlock(string tag, long t0)
+        {
+            double ms = (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * (1000.0 / System.Diagnostics.Stopwatch.Frequency);
+            if (ms >= 60.0) Debug.LogWarning("[ChronicleClaw][慢块] " + tag + " = " + ms.ToString("0.0") + "ms · year=" + GameBridge.Year);
+        }
+
+        static double RemainingFrameSliceMs()
+        {
+            if (!_pollSliceTiming) return 2.5;
+            double r = FrameSliceBudgetMs - ElapsedSliceMs(_pollSliceT0);
+            return r > 0 ? r : 0;
+        }
+
+        internal static void ResetScanSlices()
+        {
+            _roundActive = false;
+            _roundStage = 0;
+            _roundDoUnits = false;
+            _editSliceActive = false;
+            _editSlicePos = 0;
+            _editSliceUnits.Clear();
+            _editSliceAlive.Clear();
+            _subRound.Clear();
+            _pollSliceTiming = false;
+            ResetWorldLogSlice();
+        }
+
+        /// <summary>每次调用推进一小片单位（受单帧 3ms 预算约束），扫完一整轮后才统一收尾。
+        /// 保留 DiffEdits 原方法名，画像挂接可继续观测单次耗时（分片后单次最大耗时应降到几 ms 级）。</summary>
+        static readonly object _dsLock = new object();
+        static readonly List<string> _dsSlow = new List<string>(128);
+        static double _dsCalls, _dsSumWall, _dsSumPre, _dsSumLoop, _dsSumPost, _dsSumSub, _dsSumTrack, _dsSumOne;
+        static long _dsProcTotal;
+        static double _dsWrittenCalls;
+        static long _dsGcHitSlices, _dsGcTotal;
+        static double _dsPre, _dsLoop, _dsPost, _dsSub, _dsTrack, _dsOne, _dsBud;
+        static int _dsProcAdd;
+
+        static double MsBetween(long a, long b) { return (b - a) * (1000.0 / System.Diagnostics.Stopwatch.Frequency); }
+
+        // 画像挂接入口：保留 DiffEdits 方法名，内部拆阶段计时样本交给后台线程落盘（主线程零文件 IO）。
         static void DiffEdits()
         {
-            // 每轮探测一次基因编辑器是否开着（血脉通道的「圣痕」：
-            // 编辑器开着 = 神在做基因手术；编辑器关着时的变异 = 自然突变，不入史）
+            long w0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            int gc0Before = System.GC.CollectionCount(0);
+            DiffEditsBody();
+            double wall = MsBetween(w0, System.Diagnostics.Stopwatch.GetTimestamp());
+            int gcDelta = System.GC.CollectionCount(0) - gc0Before;
+            lock (_dsLock)
+            {
+                _dsCalls++;
+                _dsGcTotal += gcDelta;
+                if (gcDelta > 0) _dsGcHitSlices++;
+                _dsSumWall += wall; _dsSumPre += _dsPre; _dsSumLoop += _dsLoop; _dsSumPost += _dsPost;
+                _dsSumSub += _dsSub; _dsSumTrack += _dsTrack; _dsSumOne += _dsOne; _dsProcTotal += _dsProcAdd;
+                if (wall >= 12.0 && _dsSlow.Count < 400)
+                    _dsSlow.Add(wall.ToString("0.0") + " [pre=" + _dsPre.ToString("0.00") + " loop=" + _dsLoop.ToString("0.00") +
+                                " post=" + _dsPost.ToString("0.00") + " sub=" + _dsSub.ToString("0.00") +
+                                " track=" + _dsTrack.ToString("0.00") + " one=" + _dsOne.ToString("0.00") + "] n=" + _dsProcAdd +
+                                " bud=" + _dsBud.ToString("0.00") + " pT=" + (_pollSliceTiming ? 1 : 0) +
+                                " el=" + ElapsedSliceMs(_pollSliceT0).ToString("0.0") + " gc=" + gcDelta);
+            }
+        }
+
+        static void FlushSliceDiag()
+        {
+            string txt;
+            lock (_dsLock)
+            {
+                if (_dsCalls == _dsWrittenCalls) return;
+                _dsWrittenCalls = _dsCalls;
+                StringBuilder sb = new StringBuilder(4096);
+                double c = _dsCalls > 0 ? _dsCalls : 1;
+                sb.AppendLine("calls=" + (long)_dsCalls + " avgWall=" + (_dsSumWall / c).ToString("0.000") +
+                              " avgPre=" + (_dsSumPre / c).ToString("0.000") + " avgLoop=" + (_dsSumLoop / c).ToString("0.000") +
+                              " avgPost=" + (_dsSumPost / c).ToString("0.000") + " avgSub=" + (_dsSumSub / c).ToString("0.000") +
+                              " avgTrack=" + (_dsSumTrack / c).ToString("0.000") + " avgOne=" + (_dsSumOne / c).ToString("0.000") +
+                              " avgUnits=" + (_dsProcTotal / c).ToString("0.0") + " sumWall=" + _dsSumWall.ToString("0.0") +
+                              " gcSlices=" + _dsGcHitSlices + " gcTotal=" + _dsGcTotal);
+                double sec = _seRuns > 0 ? _seRuns : 1;
+                double dsec = _seDiscRuns > 0 ? _seDiscRuns : 1;
+                sb.AppendLine("editorScan runs=" + _seRuns + " avgLoop=" + (_seLoopSumMs / sec).ToString("0.000") +
+                              " discRuns=" + _seDiscRuns + " discAvgNative=" + (_seNativeSumMs / dsec).ToString("0.00"));
+                sb.AppendLine("--- slices wall>=12ms (" + _dsSlow.Count + ") ---");
+                for (int i = 0; i < _dsSlow.Count; i++) sb.AppendLine(_dsSlow[i]);
+                txt = sb.ToString();
+            }
             try
             {
-                if (_geneEditorType == null) _geneEditorType = GameBridge.FindTypePublic("GeneEditor");
-                if (_geneEditorType != null)
-                {
-                    object w = UnityEngine.Object.FindObjectOfType(_geneEditorType);
-                    Component c = w as Component;
-                    if (c != null && c.gameObject.activeInHierarchy)
-                        _geneEditorSeen = UnityEngine.Time.realtimeSinceStartup;
-                }
+                string dir = string.IsNullOrEmpty(RootDir) ? "." : RootDir;
+                if (Directory.Exists(dir)) File.WriteAllText(Path.Combine(dir, "_slice_diag.txt"), txt, Encoding.UTF8);
             }
             catch { }
+        }
 
-            IList list = GameBridge.GetUnitList();
-            if (list == null) return;
-            _subRound.Clear();
-
-            HashSet<long> alive = new HashSet<long>();
-            _specialAlive.Clear();
-            int guard = 0;
-            for (int i = 0; i < list.Count && guard < 8000; i++, guard++)
+        static void DiffEditsBody()
+        {
+            _dsPre = _dsLoop = _dsPost = _dsSub = _dsTrack = _dsOne = _dsBud = 0; _dsProcAdd = 0;
+            long _s0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            if (!_editSliceActive)
             {
-                object u = list[i];
+                // 探测基因编辑器是否开着（15s 窗口判据不变）：已找到实例直接 O(1) 读激活态；
+                // 未找到时才全场景搜索，且限频到最多 1 秒一次，避免每轮扫全场景耗时几十毫秒。
+                try
+                {
+                    float nowRt = UnityEngine.Time.realtimeSinceStartup;
+                    if (_geneEditorComp != null)
+                    {
+                        if (_geneEditorComp.gameObject.activeInHierarchy) _geneEditorSeen = nowRt;
+                    }
+                    else if (nowRt - _geneEditorSearchAt >= 2f)
+                    {
+                        _geneEditorSearchAt = nowRt;
+                        if (_geneEditorType == null) _geneEditorType = GameBridge.FindTypePublic("GeneEditor");
+                        if (_geneEditorType != null)
+                        {
+                            // 包含未激活实例查找一次并永久缓存组件引用（关闭着的编辑器窗口对象常驻 UI 层级），
+                            // 之后每轮只读 gameObject.activeInHierarchy（O(1)），不再反复全场景扫描。
+                            Component[] found = UnityEngine.Object.FindObjectsByType(
+                                _geneEditorType,
+                                UnityEngine.FindObjectsInactive.Include,
+                                UnityEngine.FindObjectsSortMode.None) as Component[];
+                            if (found != null && found.Length > 0) _geneEditorComp = found[0];
+                            if (_geneEditorComp != null && _geneEditorComp.gameObject.activeInHierarchy)
+                                _geneEditorSeen = nowRt;
+                        }
+                    }
+                }
+                catch { }
+
+                IList list = GameBridge.GetUnitList();
+                if (list == null) { _dsPre = MsBetween(_s0, System.Diagnostics.Stopwatch.GetTimestamp()); return; }
+                _editSliceUnits.Clear();
+                int cap = list.Count < 8000 ? list.Count : 8000;
+                for (int i = 0; i < cap; i++) _editSliceUnits.Add(list[i]);
+                _editSlicePos = 0;
+                _editSliceAlive.Clear();
+                _subRound.Clear();
+                _specialAlive.Clear();
+                _editSliceActive = true;
+            }
+
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            _dsPre = MsBetween(_s0, t0);
+            double budget = RemainingFrameSliceMs();
+            if (budget < 0.25) budget = 0.25;
+            _dsBud = budget;
+            int count = _editSliceUnits.Count;
+            int processed = 0;
+            long lTrackTicks = 0, lOneTicks = 0;
+            while (_editSlicePos < count)
+            {
+                if (processed > 0 && ElapsedSliceMs(t0) >= budget) break;   // 每只一查预算，严格卡住单片时间
+                object u = _editSliceUnits[_editSlicePos++];
+                processed++;
                 if (u == null) continue;
                 // 单只出异常只跳过这一只，别把整轮差分（连同世界线分支检查）一起拖死
                 try
                 {
+                    long ta = System.Diagnostics.Stopwatch.GetTimestamp();
                     TrackSpecialActor(u);
-                    DiffEditsOne(u, alive);
+                    long tb = System.Diagnostics.Stopwatch.GetTimestamp();
+                    DiffEditsOne(u, _editSliceAlive);
+                    long tc = System.Diagnostics.Stopwatch.GetTimestamp();
+                    lTrackTicks += tb - ta; lOneTicks += tc - tb;
                 }
                 catch (Exception e) { Debug.LogWarning("[ChronicleClaw] DiffEdits 单位异常: " + e.Message); }
             }
+            long tlEnd = System.Diagnostics.Stopwatch.GetTimestamp();
+            _dsLoop = MsBetween(t0, tlEnd);
+            _dsTrack = MsBetween(0, lTrackTicks);
+            _dsOne = MsBetween(0, lOneTicks);
+            _dsProcAdd = processed;
+
+            if (_editSlicePos < count) return;   // 未扫完：保留游标、alive 与亚种轮表，下一帧接着扫
+
+            // 一整轮扫完才收尾（与原一次性扫描结束时完全一致）
+            _editSliceActive = false;
+            _editSliceUnits.Clear();
             FinishSpecialActors();
 
             // 亡者除名（死亡已有别的通道记）
             List<long> gone = new List<long>();
-            foreach (long k in _edits.Keys) if (!alive.Contains(k)) gone.Add(k);
+            foreach (long k in _edits.Keys) if (!_editSliceAlive.Contains(k)) gone.Add(k);
             foreach (long k in gone) _edits.Remove(k);
+            _subRound.Clear();
+            _dsPost = MsBetween(tlEnd, System.Diagnostics.Stopwatch.GetTimestamp());
+        }
+
+        static bool StepDiffRound()
+        {
+            while (_roundActive)
+            {
+                if (ElapsedSliceMs(_pollSliceT0) >= FrameSliceBudgetMs) return true;   // 让出本帧，下帧继续
+                switch (_roundStage)
+                {
+                    case 0:
+                        if (PowerHook.Hooked == 0) { long t0 = System.Diagnostics.Stopwatch.GetTimestamp(); try { PowerHook.Retry(); } finally { WarnSlowBlock("PowerHook.Retry", t0); } }
+                        Diff(_king, "kingdoms", true);
+                        _roundStage = 1; break;
+                    case 1:
+                        Diff(_city, "cities", false);
+                        DiffLaws(false);
+                        _roundStage = 2; break;
+                    case 2:
+                        DiffFavorites();
+                        _roundStage = 3; break;
+                    case 3:
+                        DiffWars();
+                        DiffAlliances();
+                        _roundStage = 4; break;
+                    case 4:
+                        DiffArmies();
+                        DiffBooks();
+                        _roundStage = 5; break;
+                    case 5:
+                        DiffWorldLog();
+                        if (!_wlSliceActive) _roundStage = 6; break;
+                    case 6:
+                        DiffGroups();
+                        _roundStage = 7; break;
+                    case 7:
+                        DiffPlots();
+                        _roundStage = 8; break;
+                    case 8:
+                        DiffKingdomEdits();
+                        _roundStage = 9; break;
+                    case 9:
+                        CountGroupMembers();
+                        _roundStage = _roundDoUnits ? 10 : 13; break;
+                    case 10:
+                        DiffUnits();
+                        _roundStage = 11; break;
+                    case 11:
+                        DiffEdits();
+                        if (!_editSliceActive) _roundStage = 12;
+                        break;
+                    case 12:
+                        SampleActors();
+                        _roundStage = 13; break;
+                    case 13:
+                        DiffDisasters();
+                        _roundStage = 14; break;
+                    default:
+                        { long t0 = System.Diagnostics.Stopwatch.GetTimestamp(); try { Registry.Tick(); } finally { WarnSlowBlock("Registry.Tick", t0); } }          // 活档案节流落盘（20 秒或状态变更）
+                        _roundActive = false;
+                        _roundStage = 0;
+                        break;
+                }
+            }
+            return false;
         }
 
         static void DiffEditsOne(object u, HashSet<long> alive)
@@ -2970,8 +3586,7 @@ namespace ChronicleClaw
                 EditState st;
                 bool known = _edits.TryGetValue(key, out st);
                 EditState ns = new EditState();
-                string name = ActorMetaName(u);
-                if (string.IsNullOrEmpty(name)) name = "无名者";
+
 
                 // ---- 特质 ----
                 // 记录资格：神在乎（真名/最爱/附身）或带圣痕（圣痕=游戏给「被神编辑过」单位打的标，
@@ -2982,6 +3597,7 @@ namespace ChronicleClaw
                 bool recordable = GodCares(u) || ns.Stigma || (known && st.Stigma);
                 if (known && ns.Traits != st.Traits && recordable)
                 {
+                    string name = UnitDisplayNameOrWuming(u);
                     // 要入史了还没有真名 → 用游戏命名器赐一个（会写回游戏，之后一直用这个名）
                     if (string.IsNullOrEmpty(ActorRealName(u)))
                     {
@@ -3009,6 +3625,7 @@ namespace ChronicleClaw
                 ns.Equip = EquipSigOf(u, out eitems);
                 if (known && ns.Equip != st.Equip && recordable)
                 {
+                    string name = UnitDisplayNameOrWuming(u);
                     HashSet<string> was = SetOf(st.Equip), now = SetOf(ns.Equip);
                     List<string> adds = new List<string>(), dels = new List<string>();
                     foreach (string s in now) if (!was.Contains(s)) { int p = s.IndexOf('\u0002'); adds.Add(s.Substring(p + 1)); }
@@ -3030,14 +3647,7 @@ namespace ChronicleClaw
                 bool socSilent = !(known && st.CivState);
                 if (civ)
                 {
-                    SocField[] socs = {
-                    new SocField("religion",  "{0} 皈依 {1}。", "{0} 改宗 {1}。", "{0} 脱离 {1}，不知所信。", "relig"),
-                    new SocField("culture",   "{0} 从 {1} 之俗。", "{0} 改从 {1} 之俗。", "{0} 弃 {1} 之俗。", "cult"),
-                    new SocField("language",  "{0} 学会 {1}。", "{0} 改说 {1}。", "{0} 忘却 {1}。", "lang"),
-                    new SocField("clan",      "{0} 入氏族 {1}。", "{0} 转入氏族 {1}。", "{0} 出氏族 {1}。", "clan"),
-                    new SocField("family",    "{0} 归 {1} 一族。", "{0} 改归 {1} 一族。", "{0} 离 {1} 一族。", "family"),
-                };
-                foreach (SocField sf in socs)
+                    foreach (SocField sf in SocDefs)
                 {
                     object a = GameBridge.Get(u, sf.Field);
                     string id = "", n = "";
@@ -3055,13 +3665,14 @@ namespace ChronicleClaw
                         }
                         if (string.IsNullOrEmpty(n)) n = id;
                     }
+                    string curSig = id + "\u0002" + n;
                     switch (sf.Tag)
                     {
-                        case "relig": ns.Rel = id + "\u0002" + n; break;
-                        case "cult": ns.Cul = id + "\u0002" + n; break;
-                        case "lang": ns.Lang = id + "\u0002" + n; break;
-                        case "clan": ns.Clan = id + "\u0002" + n; break;
-                        case "family": ns.Fam = id + "\u0002" + n; break;
+                        case "relig": ns.Rel = curSig; break;
+                        case "cult": ns.Cul = curSig; break;
+                        case "lang": ns.Lang = curSig; break;
+                        case "clan": ns.Clan = curSig; break;
+                        case "family": ns.Fam = curSig; break;
                     }
                     if (!known) continue;
                     string old = "";
@@ -3073,7 +3684,7 @@ namespace ChronicleClaw
                         case "clan": old = st.Clan; break;
                         case "family": old = st.Fam; break;
                     }
-                    if (old == id + "\u0002" + n) continue;
+                    if (old == curSig) continue;
                     int p = old.IndexOf('\u0002');
                     string oldId = p >= 0 ? old.Substring(0, p) : "";
                     // 签名是 id + \u0002 + name，名字可能为空，p+1 处开始取，且要防越界
@@ -3097,7 +3708,7 @@ namespace ChronicleClaw
                     if (!socSilent)
                         // 神在乎/带圣痕的单位：社会关系变动是玩家用编辑器改的（神之编辑）→ 必录
                         EmitUnit("edit", sf.Tag + "_" + ev,
-                             tmpl.Replace("{0}", name).Replace("{1}", id.Length > 0 ? n : oldName), u,
+                             tmpl.Replace("{0}", UnitDisplayNameOrWuming(u)).Replace("{1}", id.Length > 0 ? n : oldName), u,
                              sf.Tag + "_" + ev, recordable);
                 }
                 }
@@ -3151,8 +3762,8 @@ namespace ChronicleClaw
                                     string dn2;
                                     if (!nameOf.TryGetValue(did2, out dn2)) dn2 = did2;
                                     Emit("edit", nowDis ? "mind_off" : "mind_on",
-                                         nowDis ? "神禁 " + name + " 之「" + dn2 + "」。"
-                                                : "神许 " + name + " 之「" + dn2 + "」。", true);
+                                         nowDis ? "神禁 " + UnitDisplayNameOrWuming(u) + " 之「" + dn2 + "」。"
+                                                : "神许 " + UnitDisplayNameOrWuming(u) + " 之「" + dn2 + "」。", true);
                                 }
                             }
                             ns.MindPending = ns.Mind;
@@ -3191,7 +3802,9 @@ namespace ChronicleClaw
                 // 之前用 CollectTraitSig 全字段兜底，会把 `saved_chromosome_data`（染色体）也扫进来，
                 // 里面的元素没有资产 id、只能拿 GetHashCode → 每次扫描都不同 → 签名每轮都变，
                 // 于是每隔 10 秒就吐一条「神改写 XX 的血脉，去「446」「-1021721970」…」，又长又假，还卡。
-                StringBuilder bsb = new StringBuilder();
+                long _subT = System.Diagnostics.Stopwatch.GetTimestamp();
+                StringBuilder bsb = _subSigSb;
+                bsb.Length = 0;
                 bool marked = false;
                 AppendIds(GameBridge.Get(ss, "saved_traits") as IEnumerable, "saved", bsb, ref marked);
                 AppendIds(GameBridge.Get(ss, "saved_actor_birth_traits") as IEnumerable, "savedbirth", bsb, ref marked);
@@ -3201,6 +3814,7 @@ namespace ChronicleClaw
                 if (liveTr != null) AppendIds(EnumerableOf(liveTr), "live", bsb, ref marked);
 
                 string sig = bsb.ToString();
+                _dsSub += MsBetween(_subT, System.Diagnostics.Stopwatch.GetTimestamp());
                 string oldSig;
                 if (!_subBirth.TryGetValue(sk, out oldSig)) { _subBirth[sk] = sig; return; }
                 if (sig == oldSig) return;
@@ -3298,9 +3912,8 @@ namespace ChronicleClaw
                 if (!ReferenceEquals(fixedName, name) && EditorMarkers.Contains(fixedName)) return true;
             }
             if (string.IsNullOrEmpty(id)) return false;
-            string low = id.ToLowerInvariant();
             for (int i = 0; i < MarkerIdParts.Length; i++)
-                if (low.IndexOf(MarkerIdParts[i], StringComparison.Ordinal) >= 0) return true;
+                if (id.IndexOf(MarkerIdParts[i], StringComparison.OrdinalIgnoreCase) >= 0) return true;
             return false;
         }
         // 群体特质签名（教义/习俗等的差分基线）
@@ -3393,28 +4006,57 @@ namespace ChronicleClaw
             cnt[k] = n + 1;
         }
 
+        static Type _groupBoxType;
+        static FieldInfo[] _groupBoxFields;
+        static string[] _groupBoxKinds;
+        static readonly Dictionary<Type, FieldInfo> _mgrListFieldCache = new Dictionary<Type, FieldInfo>();
+
+        static void EnsureGroupBoxFields(Type bt)
+        {
+            if (ReferenceEquals(_groupBoxType, bt) && _groupBoxFields != null) return;
+            _groupBoxType = bt;
+            List<FieldInfo> fs = new List<FieldInfo>();
+            List<string> ks = new List<string>();
+            foreach (FieldInfo f in SafeFields(bt))
+            {
+                string ft = f.FieldType.Name.ToLowerInvariant();
+                string kind = "";
+                foreach (string k in GroupFields.Keys)
+                    if (ft.Contains(k)) { kind = k; break; }
+                if (kind.Length == 0) continue;
+                fs.Add(f); ks.Add(kind);
+            }
+            _groupBoxFields = fs.ToArray();
+            _groupBoxKinds = ks.ToArray();
+        }
+
         static void DiffGroups()
         {
             object box = GameBridge.MapBox();
             if (box == null) return;
             try
             {
-                foreach (FieldInfo f in SafeFields(box.GetType()))
+                Type bt = box.GetType();
+                EnsureGroupBoxFields(bt);
+                for (int bi = 0; bi < _groupBoxFields.Length; bi++)
                 {
-                    string ft = f.FieldType.Name.ToLowerInvariant();
-                    string kind = "";
-                    foreach (string k in GroupFields.Keys)
-                        if (ft.Contains(k)) { kind = k; break; }
-                    if (kind.Length == 0) continue;
+                    FieldInfo f = _groupBoxFields[bi];
+                    string kind = _groupBoxKinds[bi];
                     // 字段值是 XxxManager 包装（ReligionManager 等），真正的列表在它的 .list 字段里
                     object mgr = f.GetValue(box);
                     if (mgr == null) continue;
                     IEnumerable coll = null;
                     try
                     {
-                        if (mgr.GetType().Name.EndsWith("Manager"))
+                        Type mt = mgr.GetType();
+                        if (mt.Name.EndsWith("Manager"))
                         {
-                            FieldInfo lf = mgr.GetType().GetField("list", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                            FieldInfo lf;
+                            if (!_mgrListFieldCache.TryGetValue(mt, out lf))
+                            {
+                                lf = mt.GetField("list", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                                _mgrListFieldCache[mt] = lf;
+                            }
                             if (lf != null) coll = lf.GetValue(mgr) as IEnumerable;
                         }
                         if (coll == null) coll = mgr as IEnumerable;
@@ -3522,7 +4164,6 @@ namespace ChronicleClaw
             {
                 string gid = GameBridge.AssetId(item);
                 if (string.IsNullOrEmpty(gid)) gid = item.GetHashCode().ToString();
-                string gname = MetaObjName(item);
                 // 首次见到这个群体的时刻（用于「刚建好时的自然填充」宽限）
                 if (!_groupFirstSeen.ContainsKey(kind + ":" + gid))
                     _groupFirstSeen[kind + ":" + gid] = UnityEngine.Time.realtimeSinceStartup;
@@ -3536,12 +4177,11 @@ namespace ChronicleClaw
                 Type ot = item.GetType();
                 while (ot != null && ot != typeof(object))
                 {
-                    foreach (FieldInfo df in SafeFields(ot))
+                    foreach (FieldInfo df in CandidateSourceFields(ot, item))
                     {
-                        // 按**运行时类型**认，不按字段声明类型：`data` 可能是泛型字段 `T`，
-                        // 声明类型名里没有 "Data"，但取值出来是 `ReligionData` 这种。
+                        // 按**运行时类型**认（运行时判据与原实现完全一致，仅预筛候选字段并缓存 IL 读取器）：
                         object dv;
-                        try { dv = df.GetValue(item); } catch { continue; }
+                        try { dv = FastReflect.FieldAccessor(df)(item); } catch { continue; }
                         if (dv == null || ReferenceEquals(dv, item)) continue;
                         string dn;
                         try { dn = dv.GetType().Name; } catch { continue; }
@@ -3576,7 +4216,7 @@ namespace ChronicleClaw
                 List<GroupDelta> deltas = new List<GroupDelta>();
                 if (liveEnum != null)
                 {
-                    GroupDelta d0 = DiffOneGroupList(kind, gid, item, gname, kind + ":" + gid + ":@traits", "@traits", liveEnum,
+                    GroupDelta d0 = DiffOneGroupList(kind, gid, item, null, kind + ":" + gid + ":@traits", "@traits", liveEnum,
                         editorGated, editorActive);
                     if (d0 != null) deltas.Add(d0);
                 }
@@ -3585,46 +4225,54 @@ namespace ChronicleClaw
                 {
                     object src = srcs[layer];
                     if (src == null) continue;
-                    foreach (FieldInfo tf in SafeFields(src.GetType()))
+                    Type st = src.GetType();
+                    string stName = st.Name;
+                    foreach (FieldInfo tf in ContentFieldsOf(st))
                     {
-                        // 只做「内容字段」：特质/教义/法术/仪式。
-                        // 其余（cities/kingdoms/books/_onomastics_data/base_stats…）是成员与统计，
-                        // 既有别的通道在记，又会在自然增长时刷屏；顺带省掉每轮遍历大列表的开销。
-                        if (!IsGroupContentField(tf.Name)) continue;
                         // getTraits() 已经覆盖了持久化特质列表，别重复记一遍
                         if (liveEnum != null && tf.Name.StartsWith("saved_traits", StringComparison.Ordinal)) continue;
                         object raw;
-                        try { raw = tf.GetValue(src); } catch { continue; }
+                        try { raw = FastReflect.FieldAccessor(tf)(src); } catch { continue; }
                         IEnumerable tc = EnumerableOf(raw);
                         if (tc == null) continue;
-                        string key = kind + ":" + gid + ":" + src.GetType().Name + ":" + tf.Name;
-                        GroupDelta d = DiffOneGroupList(kind, gid, item, gname, key, tf.Name, tc,
+                        string key = kind + ":" + gid + ":" + stName + ":" + tf.Name;
+                        GroupDelta d = DiffOneGroupList(kind, gid, item, null, key, tf.Name, tc,
                             editorGated, editorActive);
                         if (d != null) deltas.Add(d);
                     }
                 }
                 bool statsChanged = false;
-                // BaseStats（编辑器改成员加成会动它）：把原始数值字段做成签名
-                foreach (FieldInfo tf in SafeFields(item.GetType()))
+                // BaseStats（编辑器改成员加成会动它）：先用缓存的取值委托做数值快照比对，完全一致时直接跳过拼串；
+                // 只有值真正变了才按原格式拼 oldSig/sig 字符串，输出与日志文案逐字不变。
+                foreach (FieldInfo tf in BaseStatFieldsOf(item.GetType(), item))
                 {
                     object v;
-                    try { v = tf.GetValue(item); } catch { continue; }
+                    try { v = FastReflect.FieldAccessor(tf)(item); } catch { continue; }
                     if (v == null || !v.GetType().Name.Contains("BaseStats")) continue;
                     string key = kind + ":" + gid + ":bs_" + tf.Name;
-                    StringBuilder tsb = new StringBuilder();
-                    foreach (FieldInfo bf in SafeFields(v.GetType()))
+                    BsInnerSpec bspec = BsInnerOf(v.GetType());
+                    object[] vals = new object[bspec.Fields.Length];
+                    for (int k = 0; k < bspec.Fields.Length; k++)
                     {
-                        object bv;
-                        try { bv = bf.GetValue(v); } catch { continue; }
-                        if (bv == null || !(bv is string || bv.GetType().IsPrimitive || bv.GetType().IsEnum)) continue;
-                        if (tsb.Length > 0) tsb.Append('\u0001');
-                        tsb.Append(bf.Name).Append('\u0002').Append(bv);
+                        try { vals[k] = bspec.Getters[k](v); } catch { vals[k] = null; }
                     }
-                    string sig = tsb.ToString();
-                    string oldSig;
-                    if (!_groupTraitSig.TryGetValue(key, out oldSig)) { _groupTraitSig[key] = sig; continue; }
-                    if (sig == oldSig) continue;
-                    _groupTraitSig[key] = sig;
+                    object[] prevVals;
+                    if (!_groupBsVals.TryGetValue(key, out prevVals) || prevVals == null || prevVals.Length != vals.Length)
+                    {
+                        _groupBsVals[key] = vals;
+                        _groupTraitSig[key] = BuildBsSig(bspec.Fields, vals);
+                        continue;
+                    }
+                    bool eq = true;
+                    for (int k = 0; k < vals.Length; k++)
+                        if (!object.Equals(prevVals[k], vals[k])) { eq = false; break; }
+                    if (eq) continue;
+                    string oldSig = BuildBsSig(bspec.Fields, prevVals);
+                    string sig = BuildBsSig(bspec.Fields, vals);
+                    _groupBsVals[key] = vals;
+                    string oldSigRef;
+                    if (!_groupTraitSig.TryGetValue(key, out oldSigRef) || oldSigRef != oldSig) _groupTraitSig[key] = sig;
+                    else _groupTraitSig[key] = sig;
                     // BaseStats 变化只在群体带标记、或对应编辑器刚操作过时入史；其余只记日志
                     if (!GroupMarked(kind, item) && !(editorGated && editorActive))
                     {
@@ -3634,9 +4282,135 @@ namespace ChronicleClaw
                     statsChanged = true;
                 }
 
+                if (deltas.Count == 0 && !statsChanged) return;
+                string gname = MetaObjName(item);
                 EmitGroupEdit(kind, gname, deltas, statsChanged, emitCat, emitId);
             }
             catch (Exception e) { LogUnmarked(kind, "grp-ex:" + e.GetType().Name, e.Message); }
+        }
+
+        sealed class BsInnerSpec
+        {
+            internal FieldInfo[] Fields;
+            internal FastReflect.GetDel[] Getters;
+        }
+        static readonly Dictionary<Type, BsInnerSpec> _bsInnerCache = new Dictionary<Type, BsInnerSpec>();
+        static readonly Dictionary<string, object[]> _groupBsVals = new Dictionary<string, object[]>();
+
+        static BsInnerSpec BsInnerOf(Type bt)
+        {
+            BsInnerSpec sp;
+            if (_bsInnerCache.TryGetValue(bt, out sp)) return sp;
+            FieldInfo[] all = SafeFields(bt);
+            List<FieldInfo> fs = new List<FieldInfo>();
+            List<FastReflect.GetDel> gs = new List<FastReflect.GetDel>();
+            for (int i = 0; i < all.Length; i++)
+            {
+                FieldInfo bf = all[i];
+                // 与原过滤条件对齐：字符串/原始数值/枚举型字段
+                if (!(bf.FieldType == typeof(string) || bf.FieldType.IsPrimitive || bf.FieldType.IsEnum)) continue;
+                fs.Add(bf);
+                gs.Add(FastReflect.FieldAccessor(bf));
+            }
+            sp = new BsInnerSpec { Fields = fs.ToArray(), Getters = gs.ToArray() };
+            _bsInnerCache[bt] = sp;
+            return sp;
+        }
+
+        // 按与原循环逐字一致的规则拼签名字符串（仅在首次基线或值变化时调用）
+        static string BuildBsSig(FieldInfo[] fields, object[] vals)
+        {
+            StringBuilder tsb = new StringBuilder();
+            for (int k = 0; k < fields.Length; k++)
+            {
+                object bv = vals[k];
+                if (bv == null || !(bv is string || bv.GetType().IsPrimitive || bv.GetType().IsEnum)) continue;
+                if (tsb.Length > 0) tsb.Append('\u0001');
+                tsb.Append(fields[k].Name).Append('\u0002').Append(bv);
+            }
+            return tsb.ToString();
+        }
+
+        // ---- 群体扫描候选字段缓存（按 Type 一次构建，消除每轮数百次 GetValue 与字符串分配）----
+        static readonly Dictionary<Type, FieldInfo[]> _srcFieldCandCache = new Dictionary<Type, FieldInfo[]>();
+        static readonly Dictionary<Type, FieldInfo[]> _contentFieldsCache = new Dictionary<Type, FieldInfo[]>();
+        static readonly Dictionary<Type, FieldInfo[]> _bsFieldsCache = new Dictionary<Type, FieldInfo[]>();
+
+        static FieldInfo[] CandidateSourceFields(Type t, object sample)
+        {
+            FieldInfo[] arr;
+            if (_srcFieldCandCache.TryGetValue(t, out arr)) return arr;
+            HashSet<FieldInfo> set = new HashSet<FieldInfo>();
+            FieldInfo[] all = SafeFields(t);
+            for (int i = 0; i < all.Length; i++)
+            {
+                FieldInfo df = all[i];
+                string fn = df.Name;
+                string dtn = df.FieldType.Name;
+                if (fn == "data" || fn == "_data" || df.FieldType.IsGenericParameter || df.FieldType == typeof(object) ||
+                    dtn.IndexOf("Data", StringComparison.Ordinal) >= 0 ||
+                    dtn.IndexOf("Container", StringComparison.Ordinal) >= 0)
+                    set.Add(df);
+            }
+            // 首次遇到该类型时用运行时类型全量核对一遍，把元数据命名没覆盖到的字段也并进来
+            if (sample != null)
+            {
+                for (int i = 0; i < all.Length; i++)
+                {
+                    FieldInfo df = all[i];
+                    if (set.Contains(df)) continue;
+                    object dv;
+                    try { dv = df.GetValue(sample); } catch { continue; }
+                    if (dv == null) continue;
+                    string dn = dv.GetType().Name;
+                    if (dn.IndexOf("Data", StringComparison.Ordinal) >= 0 ||
+                        dn.IndexOf("TraitsContainer", StringComparison.Ordinal) >= 0 ||
+                        dn.IndexOf("DecisionContainer", StringComparison.Ordinal) >= 0 ||
+                        dn.IndexOf("SpellContainer", StringComparison.Ordinal) >= 0)
+                        set.Add(df);
+                }
+            }
+            List<FieldInfo> list = new List<FieldInfo>();
+            for (int i = 0; i < all.Length; i++) if (set.Contains(all[i])) list.Add(all[i]);
+            arr = list.ToArray();
+            _srcFieldCandCache[t] = arr;
+            return arr;
+        }
+
+        static FieldInfo[] ContentFieldsOf(Type srcType)
+        {
+            FieldInfo[] arr;
+            if (_contentFieldsCache.TryGetValue(srcType, out arr)) return arr;
+            List<FieldInfo> list = new List<FieldInfo>();
+            foreach (FieldInfo tf in SafeFields(srcType))
+                if (IsGroupContentField(tf.Name)) list.Add(tf);
+            arr = list.ToArray();
+            _contentFieldsCache[srcType] = arr;
+            return arr;
+        }
+
+        static FieldInfo[] BaseStatFieldsOf(Type t, object sample)
+        {
+            FieldInfo[] arr;
+            if (_bsFieldsCache.TryGetValue(t, out arr)) return arr;
+            HashSet<FieldInfo> set = new HashSet<FieldInfo>();
+            FieldInfo[] all = SafeFields(t);
+            for (int i = 0; i < all.Length; i++)
+            {
+                FieldInfo tf = all[i];
+                if (tf.FieldType.Name.IndexOf("BaseStats", StringComparison.Ordinal) >= 0) { set.Add(tf); continue; }
+                if (sample != null)
+                {
+                    object v;
+                    try { v = tf.GetValue(sample); } catch { continue; }
+                    if (v != null && v.GetType().Name.Contains("BaseStats")) set.Add(tf);
+                }
+            }
+            List<FieldInfo> list = new List<FieldInfo>();
+            for (int i = 0; i < all.Length; i++) if (set.Contains(all[i])) list.Add(all[i]);
+            arr = list.ToArray();
+            _bsFieldsCache[t] = arr;
+            return arr;
         }
 
         /// <summary>群体上值得入史的「内容字段」：特质 / 教义 / 法术 / 仪式。
@@ -3782,6 +4556,8 @@ namespace ChronicleClaw
         }
 
         /// <summary>把一个字段值解成集合：本身是 IEnumerable 就用；否则往里找一层（SpellHolder 这类容器）。</summary>
+        static readonly Dictionary<Type, FastReflect.GetDel[]> _enumInnerGettersCache = new Dictionary<Type, FastReflect.GetDel[]>();
+
         static IEnumerable EnumerableOf(object v)
         {
             if (v == null || v is string) return null;
@@ -3789,12 +4565,25 @@ namespace ChronicleClaw
             if (direct != null) return direct;
             try
             {
-                foreach (FieldInfo f in SafeFields(v.GetType()))
+                Type vt = v.GetType();
+                FastReflect.GetDel[] gs;
+                if (!_enumInnerGettersCache.TryGetValue(vt, out gs))
                 {
-                    if (f.FieldType == typeof(string) || !f.FieldType.Name.Contains("Enumerable")
-                        && !(f.FieldType.Name.StartsWith("List") || f.FieldType.Name.StartsWith("HashSet") || f.FieldType.Name.StartsWith("Dictionary"))) continue;
+                    List<FastReflect.GetDel> list = new List<FastReflect.GetDel>();
+                    foreach (FieldInfo f in SafeFields(vt))
+                    {
+                        string fn = f.FieldType.Name;
+                        if (f.FieldType == typeof(string) || (!fn.Contains("Enumerable")
+                            && !(fn.StartsWith("List") || fn.StartsWith("HashSet") || fn.StartsWith("Dictionary")))) continue;
+                        try { list.Add(FastReflect.FieldAccessor(f)); } catch { }
+                    }
+                    gs = list.ToArray();
+                    _enumInnerGettersCache[vt] = gs;
+                }
+                for (int i = 0; i < gs.Length; i++)
+                {
                     object inner;
-                    try { inner = f.GetValue(v); } catch { continue; }
+                    try { inner = gs[i](v); } catch { continue; }
                     IEnumerable ie = inner as IEnumerable;
                     if (ie != null && !(ie is string)) return ie;
                 }
@@ -3823,6 +4612,22 @@ namespace ChronicleClaw
             public GroupDelta(string f) { Field = f; }
         }
 
+        sealed class GrpElSeg { internal string seg; internal bool marked; }
+        sealed class RefEqObjComparer : IEqualityComparer<object>
+        {
+            public new bool Equals(object x, object y) { return ReferenceEquals(x, y); }
+            public int GetHashCode(object obj) { return System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(obj); }
+        }
+        static readonly Dictionary<string, GrpElSeg> _grpElStrCache = new Dictionary<string, GrpElSeg>(StringComparer.Ordinal);
+        static readonly Dictionary<object, GrpElSeg> _grpElObjCache = new Dictionary<object, GrpElSeg>(new RefEqObjComparer());
+        static int _grpElLocVer = -1;
+
+        static GrpElSeg BuildGrpElSeg(string id, string n)
+        {
+            if (string.IsNullOrEmpty(n)) n = id;
+            return new GrpElSeg { seg = id + "\u0002" + n, marked = IsEditorMarker(id, n) };
+        }
+
         static GroupDelta DiffOneGroupList(string kind, string gid, object item, string gname, string key, string fieldName, IEnumerable tc,
             bool editorGated = false, bool editorActive = false)
         {
@@ -3837,33 +4642,49 @@ namespace ChronicleClaw
                     fieldName.IndexOf("decisions", StringComparison.OrdinalIgnoreCase) >= 0 ||
                     fieldName.IndexOf("spells", StringComparison.OrdinalIgnoreCase) >= 0;
 
+                int lvNow = GameBridge.LocCacheVersion;
+                if (lvNow != _grpElLocVer)
+                {
+                    _grpElStrCache.Clear();
+                    _grpElObjCache.Clear();
+                    _grpElLocVer = lvNow;
+                }
+
                 StringBuilder tsb = new StringBuilder();
                 bool marked = false;
-                List<string> names = new List<string>();
                 int guard = 0;
                 foreach (object el in tc)
                 {
                     if (el == null || guard++ > 300) break;
 
-                    string id;
-                    string n;
-                    if (el is string)
+                    GrpElSeg info = null;
+                    string sid = el as string;
+                    if (sid != null)
                     {
-                        id = (string)el;
-                        n = GameBridge.TraitNameById(id);
+                        if (!_grpElStrCache.TryGetValue(sid, out info))
+                        {
+                            info = BuildGrpElSeg(sid, GameBridge.TraitNameById(sid));
+                            _grpElStrCache[sid] = info;
+                        }
                     }
                     else
                     {
-                        id = GameBridge.AssetId(el);
-                        if (string.IsNullOrEmpty(id)) id = el.GetHashCode().ToString();
-                        n = GameBridge.AssetName(el);
-                        try { if (string.IsNullOrEmpty(n) || IsDigits(n)) { object md = GameBridge.Call(el, "getMetaData"); if (md != null) n = GameBridge.Str(md, "name", n); } } catch { }
+                        bool staticAsset = false;
+                        try { staticAsset = GameBridge.Call(el, "getMetaData") == null; } catch { staticAsset = false; }
+                        if (staticAsset) _grpElObjCache.TryGetValue(el, out info);
+                        if (info == null)
+                        {
+                            string id = GameBridge.AssetId(el);
+                            if (string.IsNullOrEmpty(id)) id = el.GetHashCode().ToString();
+                            string n = GameBridge.AssetName(el);
+                            try { if (string.IsNullOrEmpty(n) || IsDigits(n)) { object md = GameBridge.Call(el, "getMetaData"); if (md != null) n = GameBridge.Str(md, "name", n); } } catch { }
+                            info = BuildGrpElSeg(id, n);
+                            if (staticAsset) _grpElObjCache[el] = info;
+                        }
                     }
-                    if (string.IsNullOrEmpty(n)) n = id;
-                    if (IsEditorMarker(id, n)) marked = true;
-                    names.Add(n);
+                    if (info.marked) marked = true;
                     if (tsb.Length > 0) tsb.Append('\u0001');
-                    tsb.Append(id).Append('\u0002').Append(n);
+                    tsb.Append(info.seg);
                 }
                 string sig = tsb.ToString();
                 string oldSig;
@@ -4333,7 +5154,7 @@ namespace ChronicleClaw
                 Registry.TouchActor(uid, nm, role, kills, level, px, py);
                 TouchActorExtra(uid, u, d, role);
                 _actorProbed.Add(uid);
-                Debug.Log("[ChronicleClaw] seed actor U:" + uid + " " + nm + " · " + role);
+                if (DiagOn()) Debug.Log("[ChronicleClaw] seed actor U:" + uid + " " + nm + " · " + role);
                 if (role == "国王") kings++; else if (role == "城主") leaders++;
                 seeded++;
             }
@@ -5323,86 +6144,166 @@ namespace ChronicleClaw
 
         static void ResetWorldLogState()
         {
-            _wlInit = false; _wlSeen = -1; _wlDone.Clear(); _wlLast = -999f;
+            _wlInit = false; _wlSeen = -1; _wlDone.Clear(); _wlLast = -999f; ResetWorldLogSlice();
             _bookInit = false; _bookSig.Clear();
             _armyInit = false; _armySig.Clear(); _armyCapPend.Clear();
         }
 
-        internal static void DiffWorldLog()
+        static bool _wlSliceActive = false;
+        static int _wlSliceMode = 0;       // 1 = 初始基线，2 = 增量收集，3 = 增量落笔
+        static object[] _wlSnap = null;
+        static int _wlPos = 0;
+        static int _wlBaseMaxTs = -1;
+        static int _wlScanMaxTs = 0;
+        static List<LogRow> _wlNews = null;
+        static int _wlEmitIdx = 0;
+        static int _wlAddedAcc = 0;
+
+        static void ResetWorldLogSlice()
         {
-            if (!CfgBool("worldlog_live")) return;
-            float now = UnityEngine.Time.realtimeSinceStartup;
-            if (now - _wlLast < 4.5f) return;
-            _wlLast = now;
-            IList logs = GameBridge.GetWorldLogMessages();
-            if (logs == null) return;
-            int n = Math.Min(logs.Count, 400);
-
-            if (!_wlInit)
-            {
-                _wlInit = true;
-                _wlDone.Clear();
-                int maxTs0 = -1;
-                for (int i = 0; i < n; i++)
-                {
-                    object msg = null; try { msg = logs[i]; } catch { continue; }
-                    if (msg == null) continue;
-                    LogRow r = WorldLogRow(msg);
-                    if (r == null) continue;
-                    _wlDone.Add(WorldLogKey(r, msg));
-                    if (r.ts > maxTs0) maxTs0 = r.ts;
-                }
-                _wlSeen = maxTs0;
-                Debug.Log("[ChronicleClaw] WorldLog 基线 · " + n + " 条 · 水位 " + _wlSeen);
-                return;
-            }
-
-            List<LogRow> news = new List<LogRow>();
-            List<string> newKeys = new List<string>();
-            int maxTs = _wlSeen;
-            for (int i = 0; i < n; i++)
-            {
-                object msg = null; try { msg = logs[i]; } catch { continue; }
-                if (msg == null) continue;
-                LogRow r = WorldLogRow(msg);
-                if (r == null) continue;
-                if (r.ts > maxTs) maxTs = r.ts;
-                if (r.ts < _wlSeen - 1) continue;                  // 早于水位线：旧消息
-                string k = WorldLogKey(r, msg);
-                if (_wlDone.Contains(k)) continue;
-                _wlDone.Add(k);
-                if (!WlLiveIds.Contains(r.id)) continue;
-                RenderLog(r);
-                if (string.IsNullOrEmpty(r.body)) continue;
-                news.Add(r);
-            }
-            if (maxTs > _wlSeen) _wlSeen = maxTs;
-            if (news.Count == 0) return;
-            news.Sort(delegate (LogRow a, LogRow b) { return a.ts.CompareTo(b.ts); });
-            int added = 0;
-            for (int i = 0; i < news.Count; i++)
-            {
-                LogRow r = news[i];
-                bool dup = false;
-                for (int j = Math.Max(0, Entries.Count - 40); j < Entries.Count; j++)
-                {
-                    Entry e = Entries[j];
-                    if (e.year == r.year && e.text == r.body) { dup = true; break; }
-                }
-                if (dup) continue;
-                EmitEx(r.cat, r.id, r.body, true, r.year, r.month, "worldlog", r.tpl, r.eid, r.names, r.sp, r.x, r.y);
-                added++;
-            }
-            if (added > 0) Debug.Log("[ChronicleClaw] WorldLog 实时补录 " + added + " 条");
-            if (_wlDone.Count > 6000) _wlDone.Clear();   // 防止无限增长；水位线仍可挡住旧消息
+            _wlSliceActive = false;
+            _wlSliceMode = 0;
+            _wlSnap = null;
+            _wlNews = null;
+            _wlPos = 0;
+            _wlEmitIdx = 0;
+            _wlAddedAcc = 0;
         }
 
+        internal static void DiffWorldLog()
+        {
+            if (!_wlSliceActive)
+            {
+                if (!CfgBool("worldlog_live")) return;
+                float now = UnityEngine.Time.realtimeSinceStartup;
+                if (now - _wlLast < 4.5f) return;
+                IList logs = GameBridge.GetWorldLogMessages();
+                if (logs == null) return;
+                _wlLast = now;
+                int n = Math.Min(logs.Count, 400);
+                _wlSnap = new object[n];
+                for (int i = 0; i < n; i++) { try { _wlSnap[i] = logs[i]; } catch { _wlSnap[i] = null; } }
+                _wlPos = 0;
+                _wlBaseMaxTs = -1;
+                _wlScanMaxTs = _wlSeen;
+                _wlEmitIdx = 0;
+                _wlAddedAcc = 0;
+                if (!_wlInit)
+                {
+                    _wlDone.Clear();
+                    _wlSliceMode = 1;
+                }
+                else
+                {
+                    _wlNews = new List<LogRow>();
+                    _wlSliceMode = 2;
+                }
+                _wlSliceActive = true;
+            }
+
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            double budget = RemainingFrameSliceMs();
+            if (budget < 0.3) budget = 0.3;
+            int total = _wlSnap == null ? 0 : _wlSnap.Length;
+            int processed = 0;
+
+            while (true)
+            {
+                if (_wlSliceMode == 1)
+                {
+                    while (_wlPos < total)
+                    {
+                        if (processed > 0 && (processed & 7) == 0 && ElapsedSliceMs(t0) >= budget) return;
+                        object msg = _wlSnap[_wlPos++];
+                        processed++;
+                        if (msg == null) continue;
+                        LogRow r = WorldLogRow(msg);
+                        if (r == null) continue;
+                        _wlDone.Add(WorldLogKey(r, msg));
+                        if (r.ts > _wlBaseMaxTs) _wlBaseMaxTs = r.ts;
+                    }
+                    _wlInit = true;
+                    _wlSeen = _wlBaseMaxTs;
+                    Debug.Log("[ChronicleClaw] WorldLog 基线 · " + total + " 条 · 水位 " + _wlSeen);
+                    _wlSliceActive = false;
+                    _wlSliceMode = 0;
+                    _wlSnap = null;
+                    return;
+                }
+                if (_wlSliceMode == 2)
+                {
+                    while (_wlPos < total)
+                    {
+                        if (processed > 0 && (processed & 7) == 0 && ElapsedSliceMs(t0) >= budget) return;
+                        object msg = _wlSnap[_wlPos++];
+                        processed++;
+                        if (msg == null) continue;
+                        int ts;
+                        try { ts = GameBridge.LogInt(msg, "timestamp"); } catch { continue; }
+                        if (ts <= 0) continue;
+                        if (ts < _wlSeen - 1) continue;
+                        LogRow r = WorldLogRow(msg, ts);
+                        if (r == null) continue;
+                        if (r.ts > _wlScanMaxTs) _wlScanMaxTs = r.ts;
+                        string k = WorldLogKey(r, msg);
+                        if (_wlDone.Contains(k)) continue;
+                        _wlDone.Add(k);
+                        if (!WlLiveIds.Contains(r.id)) continue;
+                        RenderLog(r);
+                        if (string.IsNullOrEmpty(r.body)) continue;
+                        _wlNews.Add(r);
+                    }
+                    if (_wlScanMaxTs > _wlSeen) _wlSeen = _wlScanMaxTs;
+                    _wlNews.Sort(delegate (LogRow a, LogRow b) { return a.ts.CompareTo(b.ts); });
+                    _wlSliceMode = 3;
+                    _wlEmitIdx = 0;
+                }
+                if (_wlSliceMode == 3)
+                {
+                    int added = 0;
+                    while (_wlEmitIdx < _wlNews.Count)
+                    {
+                        if (processed > 0 && (processed & 7) == 0 && ElapsedSliceMs(t0) >= budget)
+                        {
+                            _wlAddedAcc += added;
+                            return;
+                        }
+                        LogRow r = _wlNews[_wlEmitIdx++];
+                        processed++;
+                        bool dup = false;
+                        for (int j = Math.Max(0, Entries.Count - 40); j < Entries.Count; j++)
+                        {
+                            Entry e = Entries[j];
+                            if (e.year == r.year && e.text == r.body) { dup = true; break; }
+                        }
+                        if (dup) continue;
+                        EmitEx(r.cat, r.id, r.body, true, r.year, r.month, "worldlog", r.tpl, r.eid, r.names, r.sp, r.x, r.y);
+                        added++;
+                    }
+                    _wlAddedAcc += added;
+                    if (_wlAddedAcc > 0) Debug.Log("[ChronicleClaw] WorldLog 实时补录 " + _wlAddedAcc + " 条");
+                    if (_wlDone.Count > 6000) _wlDone.Clear();
+                    _wlAddedAcc = 0;
+                    _wlSliceActive = false;
+                    _wlSliceMode = 0;
+                    _wlSnap = null;
+                    _wlNews = null;
+                    return;
+                }
+                return;
+            }
+        }
         static LogRow WorldLogRow(object msg)
+        {
+            return WorldLogRow(msg, GameBridge.LogInt(msg, "timestamp"));
+        }
+
+        static LogRow WorldLogRow(object msg, int ts)
         {
             try
             {
                 LogRow r = new LogRow();
-                r.ts = GameBridge.LogInt(msg, "timestamp");
+                r.ts = ts;
                 if (r.ts <= 0) return null;
                 r.year = r.ts / 60 + 1;
                 r.month = (r.ts % 60) / 5 + 1;
@@ -5802,17 +6703,26 @@ namespace ChronicleClaw
 
         internal static void Poll(float dt)
         {
-            SelfTest.Tick(dt);
+            long _pollAllT0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            try { PollInner(dt); }
+            finally { WarnSlowBlock("Poll.total", _pollAllT0); }
+        }
+
+        static void PollInner(float dt)
+        {
+            long _stT0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            try { SelfTest.Tick(dt); }
+            finally { WarnSlowBlock("SelfTest.Tick", _stT0); }
 
             if (_jsonl == null)
             {
                 _retryTimer += dt;
-                if (_retryTimer > 1.5f) { _retryTimer = 0f; Init(); }
+                if (_retryTimer > 1.5f) { _retryTimer = 0f; long t0 = System.Diagnostics.Stopwatch.GetTimestamp(); try { Init(); } finally { WarnSlowBlock("Init", t0); } }
                 return;
             }
 
             _flushTimer += dt;
-            if (_flushTimer >= 1f) { _flushTimer = 0f; if (_dirty) Flush(); }
+            if (_flushTimer >= 1f) { _flushTimer = 0f; if (_dirty) { long t0 = System.Diagnostics.Stopwatch.GetTimestamp(); try { Flush(); } finally { WarnSlowBlock("Flush", t0); } } }
 
             try
             {
@@ -5823,7 +6733,7 @@ namespace ChronicleClaw
                 {
                     Debug.Log("[ChronicleClaw] Restart 换世界 · " + _curWorld + " → " + GameBridge.WorldName);
                     _forceNewLine = true;
-                    Restart();
+                    { long t0 = System.Diagnostics.Stopwatch.GetTimestamp(); try { Restart(); } finally { WarnSlowBlock("Restart", t0); } }
                     return;
                 }
 
@@ -5845,7 +6755,7 @@ namespace ChronicleClaw
                     _curDna = GameBridge.LifeDna;
                     // 同一世界线里换了存档：旧世界的差分状态不能带进新载入的世界，
                     // 否则六国十城全部宗教/文化/氏族会被当成「刚刚出现」再记一遍（神鉴编年里那串重复句子）。
-                    RebaselineAfterReload();
+                    { long t0 = System.Diagnostics.Stopwatch.GetTimestamp(); try { RebaselineAfterReload(); } finally { WarnSlowBlock("RebaselineAfterReload", t0); } }
                 }
 
                 // 读档回退自证：第一条 Poll 把三个关键值写进日志，分支没触发时看这三者就知道为什么
@@ -5863,7 +6773,7 @@ namespace ChronicleClaw
                 {
                     if (UnityEngine.Time.realtimeSinceStartup < _settleUntil) { _diffTimer = 0f; return; }
                     _settleUntil = -1f;
-                    RebaselineAfterReload();
+                    { long t0 = System.Diagnostics.Stopwatch.GetTimestamp(); try { RebaselineAfterReload(); } finally { WarnSlowBlock("RebaselineAfterReload", t0); } }
                     Debug.Log("[ChronicleClaw] 启动静默期结束 · 重做基线 · 王 " + _king.Count + " · 城 " + _city.Count +
                               " · 单位表 " + (GameBridge.GetUnitList() == null ? -1 : GameBridge.GetUnitList().Count));
                     return;
@@ -5887,14 +6797,14 @@ namespace ChronicleClaw
                 if (GameBridge.Year > _maxYear) _maxYear = GameBridge.Year;
                 else if (GameBridge.Year >= 0 && _maxYear - GameBridge.Year >= 1)
                 {
-                    Branch("读档回退");
+                    { long t0 = System.Diagnostics.Stopwatch.GetTimestamp(); try { Branch("读档回退"); } finally { WarnSlowBlock("Branch(读档回退)", t0); } }
                     return;
                 }
 
                 if (GameBridge.Year != _lastYear)
                 {
                     _lastYear = GameBridge.Year;
-                    YearEntry();
+                    { long t0 = System.Diagnostics.Stopwatch.GetTimestamp(); try { YearEntry(); } finally { WarnSlowBlock("YearEntry", t0); } }
                 }
 
                 // 炸弹/陨石这类掉落物可能只存在一瞬间，0.6 秒扫一次能抓到；
@@ -5904,29 +6814,23 @@ namespace ChronicleClaw
                 if (_dropTimer >= 0.6f) { _dropTimer = 0f; DiffDrops(); }
 
                 _diffTimer += dt;
-                if (_diffTimer >= 1.5f)
+                // 1.5 秒轮次到期时开一轮（单位轮次判定仍在 1.5s tick 边界做，扫描间隔与 unit_scan_interval 语义不变）；
+                // 整轮拆成多个阶段跨若干帧执行，每帧差分预算 ≤ 3ms，消除「一帧串行跑完所有扫描」的百毫秒卡顿尖峰。
+                if (!_roundActive && _diffTimer >= 1.5f)
                 {
                     _diffTimer = 0f;
-                    if (PowerHook.Hooked == 0) PowerHook.Retry();
-                    Diff(_king, "kingdoms", true);
-                    Diff(_city, "cities", false);
-                    DiffLaws(false);
-
-                    DiffFavorites();
-                    DiffWars();
-                    DiffAlliances();
-                    DiffArmies();
-                    DiffBooks();
-                    DiffWorldLog();
-                    DiffGroups();
-                    DiffPlots();
-                    DiffKingdomEdits();
-                    CountGroupMembers();
                     int every = Math.Max(1, CfgInt("unit_scan_interval") / 2);
                     _unitTick++;
-                    if (_unitTick % every == 0) { DiffUnits(); DiffEdits(); SampleActors(); }
-                    DiffDisasters();
-                    Registry.Tick();          // 活档案节流落盘（20 秒或状态变更）
+                    _roundDoUnits = (_unitTick % every == 0);
+                    _roundStage = 0;
+                    _roundActive = true;
+                }
+                if (_roundActive)
+                {
+                    _pollSliceT0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                    _pollSliceTiming = true;
+                    try { StepDiffRound(); }
+                    finally { _pollSliceTiming = false; }
                 }
             }
             catch (Exception e)
@@ -6464,35 +7368,107 @@ namespace ChronicleClaw
             return r;
         }
 
-        /// <summary>王位世系：从这个国的历次 king_new 还原「王名 即位–止年」。
+        internal sealed class ReignSeg
+        {
+            internal Entry e;
+            internal string name = "", uid = "";
+            internal int start, end;
+        }
+
+        /// <summary>把一个国的 king_new 整理成单条世界线上的连续世系。
+        /// LoadHistory 会把同世界多条回放线的条目合并进 Entries，直接按出现顺序取 next.year 会把
+        /// 不同回放线的加冕交错排成「198–155」这种时间倒挂。这里优先取当前线（_lineIndex）的加冕；
+        /// 当前线没有则取条目最多的那条线，再按 (年,月,seq) 排序、合并相邻同一人 1 年内的重复加冕。</summary>
+        static List<ReignSeg> CleanReigns(string kid)
+        {
+            List<ReignSeg> res = new List<ReignSeg>();
+            if (string.IsNullOrEmpty(kid)) return res;
+            string want = "K:" + kid;
+            Dictionary<int, List<Entry>> byLine = new Dictionary<int, List<Entry>>();
+            List<Entry> all = new List<Entry>();
+            for (int i = 0; i < Entries.Count; i++)
+            {
+                Entry e = Entries[i];
+                if (e.id != "king_new" || !EidHas(e.eid, want)) continue;
+                all.Add(e);
+                List<Entry> sub;
+                if (!byLine.TryGetValue(e.line, out sub)) { sub = new List<Entry>(); byLine[e.line] = sub; }
+                sub.Add(e);
+            }
+            if (all.Count == 0) return res;
+
+            List<Entry> seq = null;
+            List<Entry> curSub;
+            if (_lineIndex > 0 && byLine.TryGetValue(_lineIndex, out curSub) && curSub.Count > 0) seq = curSub;
+            else
+            {
+                int bestCount = -1, bestLine = -1;
+                foreach (KeyValuePair<int, List<Entry>> kv in byLine)
+                {
+                    if (kv.Value.Count > bestCount || (kv.Value.Count == bestCount && kv.Key > bestLine))
+                    { bestCount = kv.Value.Count; bestLine = kv.Key; seq = kv.Value; }
+                }
+            }
+            if (seq == null) seq = all;
+
+            seq = new List<Entry>(seq);
+            seq.Sort(delegate (Entry a, Entry b)
+            {
+                if (a.year != b.year) return a.year.CompareTo(b.year);
+                if (a.month != b.month) return a.month.CompareTo(b.month);
+                return a.seq.CompareTo(b.seq);
+            });
+
+            for (int i = 0; i < seq.Count; i++)
+            {
+                string nm = BioName(seq[i]);
+                if (string.IsNullOrEmpty(nm)) continue;
+                string uid = EidPart(seq[i].eid, "U:");
+                int st = seq[i].year;
+                if (res.Count > 0)
+                {
+                    ReignSeg prev = res[res.Count - 1];
+                    bool samePerson = (uid.Length > 0 && prev.uid == uid) || prev.name == nm;
+                    if (samePerson && st - prev.start <= 1) continue;
+                    if (st < prev.start) st = prev.start;
+                }
+                res.Add(new ReignSeg { e = seq[i], name = nm, uid = uid, start = st, end = st });
+            }
+            return res;
+        }
+
+        /// <summary>王位世系：从这个国的历次 king_new 还原「王名 即位–止年」（单线清理，不倒挂）。
         /// 末任到亡国年为止；国还在则到现在。</summary>
         internal static List<string> KingLine(string kid)
         {
             string want = "K:" + kid;
             TouchOfCache();
-            // 末任的结束年跟「现在」和「是否亡国」有关，缓存键要带上，否则年份走了一年世系还停旧的
             Registry.Row kr0 = Registry.Find(want);
-            string ck = want + "|" + GameBridge.Year + "|" + (kr0 == null ? -1 : kr0.state)
-                      + "|" + (kr0 == null ? -1 : kr0.death);
+            string lastSig = "";
+            if (Entries.Count > 0)
+            {
+                Entry le = Entries[Entries.Count - 1];
+                lastSig = le.year + ":" + le.month + ":" + (le.body == null ? 0 : le.body.GetHashCode());
+            }
+            string ck = want + "|" + _lineIndex + "|" + Entries.Count + "|" + lastSig + "|" + GameBridge.Year + "|"
+                      + (kr0 == null ? -1 : kr0.state) + "|" + (kr0 == null ? -1 : kr0.death);
             List<string> hit;
             if (_kingCache.TryGetValue(ck, out hit)) return hit;
-            List<Entry> seq = new List<Entry>();
-            for (int i = 0; i < Entries.Count; i++)
-                if (Entries[i].id == "king_new" && EidHas(Entries[i].eid, want)) seq.Add(Entries[i]);
+
+            List<ReignSeg> segs = CleanReigns(kid);
             List<string> outl = new List<string>();
-            Registry.Row kr = Registry.Find(want);
+            Registry.Row kr = kr0 != null ? kr0 : Registry.Find(want);
             bool gone = kr != null && kr.state == Registry.StateGone;
-            for (int i = 0; i < seq.Count; i++)
+            for (int i = 0; i < segs.Count; i++)
             {
-                string n = BioName(seq[i]);
-                if (string.IsNullOrEmpty(n)) continue;
-                int start = seq[i].year;
-                int end = i < seq.Count - 1 ? seq[i + 1].year
+                int start = segs[i].start;
+                int end = i < segs.Count - 1 ? segs[i + 1].start
                         : (gone && kr.death >= 0 ? kr.death
                         : (GameBridge.Year >= 0 ? GameBridge.Year : start));
-                outl.Add(n + "　" + start.ToString("N0") + "–" + end.ToString("N0"));
+                if (end < start) end = start;
+                outl.Add(segs[i].name + "　" + start.ToString("N0") + "–" + end.ToString("N0"));
             }
-            if (_kingCache.Count > 64) _kingCache.Clear();   // 年份每变一次就一个新键，防涨
+            if (_kingCache.Count > 64) _kingCache.Clear();
             _kingCache[ck] = outl;
             return outl;
         }
@@ -7106,36 +8082,32 @@ namespace ChronicleClaw
             List<Entry> es = Entries;
 
             // ---- 第一遍：把每个国的历代王排成序列，算在位年数与末代王 ----
-            Dictionary<string, List<Entry>> kingSeq = new Dictionary<string, List<Entry>>();
+            HashSet<string> kingRealmIds = new HashSet<string>();
             for (int i = 0; i < es.Count; i++)
             {
                 if (es[i].id != "king_new") continue;
                 string kid = EidPart(es[i].eid, "K:");
-                if (string.IsNullOrEmpty(kid)) continue;
-                List<Entry> seq;
-                if (!kingSeq.TryGetValue(kid, out seq)) { seq = new List<Entry>(); kingSeq[kid] = seq; }
-                seq.Add(es[i]);
+                if (kid.Length > 0) kingRealmIds.Add(kid);
             }
             Dictionary<string, bool> lastKingOf = new Dictionary<string, bool>();   // "U:id" → 是否末王
             Dictionary<string, int> reignOf = new Dictionary<string, int>();       // "U:id" → 在位年数
-            foreach (KeyValuePair<string, List<Entry>> kv in kingSeq)
+            foreach (string kid in kingRealmIds)
             {
-                List<Entry> seq = kv.Value;
+                List<ReignSeg> segs = CleanReigns(kid);
+                if (segs.Count == 0) continue;
                 bool realmGone = false;
-                Registry.Row kr = Registry.Find("K:" + kv.Key);
+                Registry.Row kr = Registry.Find("K:" + kid);
                 if (kr != null) realmGone = kr.state == Registry.StateGone;
-                for (int i = 0; i < seq.Count; i++)
+                int lastEndBound = (realmGone && kr.death >= 0) ? kr.death
+                                 : (GameBridge.Year >= 0 ? GameBridge.Year : segs[segs.Count - 1].start);
+                for (int i = 0; i < segs.Count; i++)
                 {
-                    string uid = EidPart(seq[i].eid, "U:");
-                    if (string.IsNullOrEmpty(uid)) continue;
-                    int start = seq[i].year;
-                    int end;
-                    if (i < seq.Count - 1) end = seq[i + 1].year;                 // 下任即位年
-                    else if (realmGone && kr != null && kr.death >= 0) end = kr.death;
-                    else end = GameBridge.Year >= 0 ? GameBridge.Year : start;
+                    if (segs[i].uid.Length == 0) continue;
+                    int start = segs[i].start;
+                    int end = i < segs.Count - 1 ? segs[i + 1].start : lastEndBound;
                     if (end < start) end = start;
-                    reignOf["U:" + uid] = end - start;
-                    if (i == seq.Count - 1 && realmGone) lastKingOf["U:" + uid] = true;
+                    reignOf["U:" + segs[i].uid] = end - start;
+                    if (i == segs.Count - 1 && realmGone) lastKingOf["U:" + segs[i].uid] = true;
                 }
             }
 

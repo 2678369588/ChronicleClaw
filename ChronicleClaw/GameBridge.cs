@@ -33,7 +33,13 @@ namespace ChronicleClaw
         internal static string WorldName = "";
         internal static string LifeDna = "";
 
-        static Type FindType(string fullName)        {
+        static Type FindType(string fullName)
+        {
+            return FastReflect.FindTypeCached(fullName, FindTypeUncached);
+        }
+
+        static Type FindTypeUncached(string fullName)
+        {
             try
             {
                 Assembly[] asms = AppDomain.CurrentDomain.GetAssemblies();
@@ -52,58 +58,32 @@ namespace ChronicleClaw
             return t.GetField(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
         }
 
-        static object ReadMember(object obj, string name)
+        private static object ReadMember(object obj, string name)
         {
-            if (obj == null) return null;
-            Type t = obj.GetType();
-            MemberInfo mi = null;
+            // 缓存键按 (Type, name) 二级字典隔离：同名成员在不同类型里可能是不同东西，
+            // 也不再每次拼 t.FullName + "|" + name 产生字符串垃圾；成员用 IL 委托直读。
+            return FastReflect.ReadMember(obj, name, ResolveMember);
+        }
 
-            // 缓存键必须带类型：同名成员在不同类型里可能是完全不同的东西
-            // （City 的 name 是 get_name()，PlayerOptionData 的 name 是字段），
-            // 只按名字缓存会把前者套到后者身上，取到 null。
-            string key = t.FullName + "|" + name;
-            if (!_msgMembers.TryGetValue(key, out mi) || mi == null)
-            {
-                try
-                {
-                    // 顺序：属性 → 字段 → get_xxx 方法（游戏属性表被混淆剥掉，必须靠方法名兜底）
-                    PropertyInfo p = t.GetProperty(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-                    if (p != null) mi = p;
-                    else
-                    {
-                        FieldInfo f = t.GetField(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-                        if (f != null) mi = f;
-                        else
-                        {
-                            string cap = name.Length > 0 ? char.ToUpperInvariant(name[0]) + name.Substring(1) : name;
-                            string[] cands = { "get_" + name, "get_" + cap, "Get" + cap, name };
-                            for (int i = 0; i < cands.Length && mi == null; i++)
-                            {
-                                MethodInfo m = t.GetMethod(cands[i],
-                                    BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance, null, Type.EmptyTypes, null);
-                                if (m != null) mi = m;
-                            }
-                        }
-                    }
-                }
-                catch { mi = null; }
-                _msgMembers[key] = mi;
-            }
-            if (mi == null) return null;
+        static MemberInfo ResolveMember(Type t, string name)
+        {
             try
             {
-                PropertyInfo p = mi as PropertyInfo;
-                if (p != null) return p.GetValue(obj, null);
-                FieldInfo f = mi as FieldInfo;
-                if (f != null) return f.GetValue(obj);
-                MethodInfo m2 = mi as MethodInfo;
-                if (m2 != null) return m2.Invoke(obj, null);
+                // 顺序与原实现严格一致：属性 → 字段 → get_xxx 方法
+                PropertyInfo p = t.GetProperty(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                if (p != null) return p;
+                FieldInfo f = t.GetField(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                if (f != null) return f;
+                string cap = name.Length > 0 ? char.ToUpperInvariant(name[0]) + name.Substring(1) : name;
+                string[] cands = { "get_" + name, "get_" + cap, "Get" + cap, name };
+                for (int i = 0; i < cands.Length; i++)
+                {
+                    MethodInfo m = t.GetMethod(cands[i],
+                        BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance, null, Type.EmptyTypes, null);
+                    if (m != null) return m;
+                }
             }
-            catch
-            {
-                // 缓存的成员可能因为类型不匹配而失效，清掉让下次重新解析
-                _msgMembers.Remove(key);
-            }
+            catch { }
             return null;
         }
 
@@ -132,18 +112,16 @@ namespace ChronicleClaw
             return ReadMember(obj, name);
         }
 
-        /// <summary>调用无参方法（属性表被混淆剥掉时靠这个取值）。</summary>
+        /// <summary>调用无参方法（属性表被混淆剥掉时靠这个取值）。已缓存 MethodInfo 与 IL 委托（含未命中缓存）。</summary>
         internal static object Call(object obj, string method)
         {
-            if (obj == null) return null;
-            try
-            {
-                MethodInfo m = obj.GetType().GetMethod(method,
-                    BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance, null, Type.EmptyTypes, null);
-                if (m == null) return null;
-                return m.Invoke(obj, null);
-            }
-            catch { return null; }
+            return FastReflect.CallMethod(obj, method, ResolveMethod);
+        }
+
+        static MethodInfo ResolveMethod(Type t, string method)
+        {
+            return t.GetMethod(method, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance,
+                null, Type.EmptyTypes, null);
         }
 
         /// <summary>读静态字段（MapBox.width/height 在 0.51.2 是 static，按实例读永远拿不到）。</summary>
@@ -207,10 +185,19 @@ namespace ChronicleClaw
         }
 
         /// <summary>WorldLogMessage 的字段是自动属性，优先读 backing field（Property 常被 Beebyte 剥掉）。</summary>
+        static readonly Dictionary<string, string> _backingFieldNames = new Dictionary<string, string>(StringComparer.Ordinal);
+
         internal static object LogValue(object msg, string name)
         {
             if (msg == null) return null;
-            object v = Get(msg, "<" + name + ">k__BackingField");
+            // 预缓存 "<name>k__BackingField" 字符串，避免 400 行 × 11 字段每次拼接分配
+            string backing;
+            if (!_backingFieldNames.TryGetValue(name, out backing))
+            {
+                backing = "<" + name + ">k__BackingField";
+                _backingFieldNames[name] = backing;
+            }
+            object v = Get(msg, backing);
             if (v != null) return v;
             return Get(msg, name);
         }
@@ -282,16 +269,49 @@ namespace ChronicleClaw
         }
 
         /// <summary>资产显示名：本地化优先，退 id。</summary>
+        sealed class RefEqComparer : IEqualityComparer<object>
+        {
+            public new bool Equals(object x, object y) { return ReferenceEquals(x, y); }
+            public int GetHashCode(object obj) { return System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(obj); }
+        }
+
+        // 本地化名称记忆缓存：20 秒整体清一次（语言切换最多 20 秒生效，同时保证不长期持有单位对象）。
+        static readonly Dictionary<object, string> _assetNameMemo = new Dictionary<object, string>(new RefEqComparer());
+        static readonly Dictionary<string, string> _locTextCache = new Dictionary<string, string>(StringComparer.Ordinal);
+        static readonly HashSet<string> _locMissCache = new HashSet<string>(StringComparer.Ordinal);
+        static float _locCacheClearedAt = -999f;
+        // 本地化名称缓存每次整体清理时 +1：外部（如群体元素签名缓存）据此同步失效，语言切换不会残留旧名。
+        internal static int LocCacheVersion;
+
+        static void ClearLocCachesIfDue()
+        {
+            float now;
+            try { now = UnityEngine.Time.realtimeSinceStartup; }
+            catch { now = (float)(Environment.TickCount % 3600000) / 1000f; }
+            if (now - _locCacheClearedAt < 20f) return;
+            _locCacheClearedAt = now;
+            if (_assetNameMemo.Count > 0) _assetNameMemo.Clear();
+            if (_locTextCache.Count > 0) _locTextCache.Clear();
+            if (_locMissCache.Count > 0) _locMissCache.Clear();
+            LocCacheVersion++;
+        }
+
         internal static string AssetName(object asset)
         {
             if (asset == null) return "";
+            // 带 metadata 的是可改名 MetaObject（王国/宗教/氏族等）：不走名字记忆缓存，避免神改名后延迟/吞掉更名；
+            // 纯静态资产（特质/装备/神力等）继续走记忆缓存。
+            bool memoizable = Call(asset, "getMetaData") == null;
+            string memo;
+            if (memoizable && _assetNameMemo.TryGetValue(asset, out memo)) return memo;
+
             string s = "";
             object v = Call(asset, "getTranslatedName");
-            if (v != null && !string.IsNullOrEmpty(v.ToString())) s = v.ToString();
+            if (v != null) { string sv = v.ToString(); if (!string.IsNullOrEmpty(sv)) s = sv; }
             if (string.IsNullOrEmpty(s))
             {
                 v = Call(asset, "getLocalizedName");
-                if (v != null && !string.IsNullOrEmpty(v.ToString())) s = v.ToString();
+                if (v != null) { string sv = v.ToString(); if (!string.IsNullOrEmpty(sv)) s = sv; }
             }
             if (string.IsNullOrEmpty(s))
             {
@@ -302,6 +322,7 @@ namespace ChronicleClaw
                 if (string.IsNullOrEmpty(s) && !string.IsNullOrEmpty(id)) s = LocText(id);
                 if (string.IsNullOrEmpty(s)) s = id;
             }
+            if (memoizable && _assetNameMemo.Count < 8192) _assetNameMemo[asset] = s;
             return s;
         }
 
@@ -413,37 +434,82 @@ namespace ChronicleClaw
             return name;
         }
 
+        static bool _locResolved;
+        static FieldInfo _locInstField;
+        static MethodInfo _locGetTextMethod;
+        static List<FastReflect.GetDel> _locDictGetters;
+        static Type _locResolvedType;
+
+        static void EnsureLocResolved(object loc)
+        {
+            Type rt = loc.GetType();
+            if (_locResolved && ReferenceEquals(rt, _locResolvedType) && _locDictGetters != null) return;
+            _locResolved = true;
+            _locResolvedType = rt;
+            _locInstField = rt.GetField("instance", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+            _locGetTextMethod = rt.GetMethod("getText",
+                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance, null, new Type[] { typeof(string) }, null);
+            _locDictGetters = new List<FastReflect.GetDel>();
+            foreach (FieldInfo f in SafeFields(rt))
+            {
+                // 字典字段缓存 IL 读取器（仍每次读当前字段值，语言重载换字典引用也不会读到旧字典）；
+                // 声明类型为 IDictionary 或 object 的都纳入，与原 `f.GetValue(loc) as IDictionary` 等价。
+                if (!typeof(IDictionary).IsAssignableFrom(f.FieldType) && f.FieldType != typeof(object)) continue;
+                var fi = f;
+                _locDictGetters.Add(delegate(object o) { try { return fi.GetValue(o); } catch { return null; } });
+            }
+        }
+
         internal static string LocText(string key)
         {
             if (string.IsNullOrEmpty(key)) return "";
+            ClearLocCachesIfDue();
+            string cached;
+            if (_locTextCache.TryGetValue(key, out cached)) return cached;
+            if (_locMissCache.Contains(key)) return "";
+
             try
             {
                 Type tLoc = FindType("LocalizedTextManager");
                 if (tLoc == null) return "";
-                FieldInfo fInst = tLoc.GetField("instance", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
-                object loc = fInst != null ? fInst.GetValue(null) : null;
+                if (_locInstField == null || _locInstField.DeclaringType != tLoc)
+                {
+                    _locInstField = tLoc.GetField("instance", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+                    _locResolved = false;
+                }
+                object loc = _locInstField != null ? _locInstField.GetValue(null) : null;
                 if (loc == null) return "";
-                MethodInfo m = loc.GetType().GetMethod("getText",
-                    BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance, null, new Type[] { typeof(string) }, null);
+                EnsureLocResolved(loc);
+
+                MethodInfo m = _locGetTextMethod;
                 if (m != null)
                 {
                     string v = m.Invoke(loc, new object[] { key }) as string;
-                    if (!string.IsNullOrEmpty(v) && !v.Contains("MISSING") && v != key) return v;
+                    if (!string.IsNullOrEmpty(v) && !v.Contains("MISSING") && v != key)
+                    {
+                        if (_locTextCache.Count < 16384) _locTextCache[key] = v;
+                        return v;
+                    }
                 }
                 // getText 对某些键（尤其世界法则的 *_title）取不到，直接翻它手上的字典：
                 // LocalizedTextManager 实例里有一张 string→中文 的 IDictionary，键与游戏里一致。
-                foreach (FieldInfo f in SafeFields(loc.GetType()))
+                for (int i = 0; i < _locDictGetters.Count; i++)
                 {
-                    IDictionary d = f.GetValue(loc) as IDictionary;
+                    IDictionary d = _locDictGetters[i](loc) as IDictionary;
                     if (d == null) continue;
                     try
                     {
                         object vv = d[key];
                         string s = vv == null ? "" : vv.ToString();
-                        if (!string.IsNullOrEmpty(s) && s != key && !s.Contains("MISSING")) return s;
+                        if (!string.IsNullOrEmpty(s) && s != key && !s.Contains("MISSING"))
+                        {
+                            if (_locTextCache.Count < 16384) _locTextCache[key] = s;
+                            return s;
+                        }
                     }
                     catch { }
                 }
+                if (_locMissCache.Count < 32768) _locMissCache.Add(key);
                 return "";
             }
             catch { return ""; }
@@ -596,10 +662,7 @@ namespace ChronicleClaw
         /// <summary>读布尔成员（字段 / get_xxx / 0-1 数值都容错）。取不到按 fallback。</summary>
         internal static bool Bool(object obj, string name, bool fallback = false)
         {
-            object v = ReadMember(obj, name);
-            if (v == null) return fallback;
-            if (v is bool) return (bool)v;
-            try { return Convert.ToInt32(v) != 0; } catch { return fallback; }
+            return FastReflect.ReadBool(obj, name, fallback, ResolveMember);
         }
 
         /// <summary>
@@ -965,6 +1028,11 @@ namespace ChronicleClaw
         internal static FieldInfo[] SafeFields(Type t, BindingFlags fl)
         {
             if (t == null) return new FieldInfo[0];
+            return FastReflect.SafeFieldsCached(t, fl, SafeFieldsUncached);
+        }
+
+        static FieldInfo[] SafeFieldsUncached(Type t, BindingFlags fl)
+        {
             try { return t.GetFields(fl); }
             catch { }
             List<FieldInfo> ok = new List<FieldInfo>();
@@ -991,6 +1059,11 @@ namespace ChronicleClaw
 
         static FieldInfo FindMemberField(Type t, string name)
         {
+            return FastReflect.FindFieldCached(t, name, FindMemberFieldUncached);
+        }
+
+        static FieldInfo FindMemberFieldUncached(Type t, string name)
+        {
             while (t != null)
             {
                 FieldInfo f = t.GetField(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static);
@@ -1001,6 +1074,11 @@ namespace ChronicleClaw
         }
 
         static PropertyInfo FindMemberProp(Type t, string name)
+        {
+            return FastReflect.FindPropCached(t, name, FindMemberPropUncached);
+        }
+
+        static PropertyInfo FindMemberPropUncached(Type t, string name)
         {
             while (t != null)
             {
@@ -1076,7 +1154,41 @@ namespace ChronicleClaw
             return null;
         }
 
-        /// <summary>单位列表：MapBox.units 是 ActorManager，真正列表在 units_only_alive。</summary>
+        static Type _unitMgrType;
+        static FieldInfo[] _unitNamedFields;
+        static FieldInfo[] _unitFallbackFields;
+
+        static void EnsureUnitFields(Type mgrType)
+        {
+            if (ReferenceEquals(_unitMgrType, mgrType) && _unitNamedFields != null) return;
+            _unitMgrType = mgrType;
+            string[] names = { "units_only_alive", "units_only_wild", "units_only_civ" };
+            List<FieldInfo> nf = new List<FieldInfo>();
+            for (int i = 0; i < names.Length; i++)
+            {
+                FieldInfo f = FindMemberField(mgrType, names[i]);
+                if (f != null) nf.Add(f);
+            }
+            _unitNamedFields = nf.ToArray();
+
+            List<FieldInfo> fb = new List<FieldInfo>();
+            Type cur = mgrType;
+            while (cur != null)
+            {
+                FieldInfo[] fs = SafeFields(cur);
+                for (int i = 0; i < fs.Length; i++)
+                {
+                    if (!typeof(IList).IsAssignableFrom(fs[i].FieldType)) continue;
+                    Type el = FirstGenericArg(fs[i].FieldType);
+                    if (el == null || el.Name != "Actor") continue;
+                    fb.Add(fs[i]);
+                }
+                cur = cur.BaseType;
+            }
+            _unitFallbackFields = fb.ToArray();
+        }
+
+        /// <summary>单位列表：MapBox.units 是 ActorManager，真正列表在 units_only_alive。字段句柄按类型缓存。</summary>
         internal static IList GetUnitList()
         {
             try
@@ -1086,28 +1198,20 @@ namespace ChronicleClaw
                 object mgr = Get(box, "units");
                 if (mgr == null) return null;
 
-                string[] fields = { "units_only_alive", "units_only_wild", "units_only_civ" };
-                for (int i = 0; i < fields.Length; i++)
+                Type mt = mgr.GetType();
+                EnsureUnitFields(mt);
+                for (int i = 0; i < _unitNamedFields.Length; i++)
                 {
-                    FieldInfo f = FindMemberField(mgr.GetType(), fields[i]);
-                    if (f == null) continue;
-                    IList l = f.GetValue(mgr) as IList;
+                    FieldInfo f = _unitNamedFields[i];
+                    IList l = f.GetValue(f.IsStatic ? null : mgr) as IList;
                     if (l != null && l.Count > 0) return l;
                 }
                 // 兜底：管理器里任一 List<Actor>
-                Type cur = mgr.GetType();
-                while (cur != null)
+                for (int i = 0; i < _unitFallbackFields.Length; i++)
                 {
-                    FieldInfo[] fs = SafeFields(cur);
-                    for (int i = 0; i < fs.Length; i++)
-                    {
-                        if (!typeof(IList).IsAssignableFrom(fs[i].FieldType)) continue;
-                        Type el = FirstGenericArg(fs[i].FieldType);
-                        if (el == null || el.Name != "Actor") continue;
-                        IList l = fs[i].GetValue(mgr) as IList;
-                        if (l != null && l.Count > 0) return l;
-                    }
-                    cur = cur.BaseType;
+                    FieldInfo f = _unitFallbackFields[i];
+                    IList l = f.GetValue(f.IsStatic ? null : mgr) as IList;
+                    if (l != null && l.Count > 0) return l;
                 }
             }
             catch (Exception e) { Notes.Add("GetUnitList: " + e.Message); }
@@ -1148,6 +1252,7 @@ namespace ChronicleClaw
 
         internal static void Refresh()
         {
+            ClearLocCachesIfDue();
             // 每次刷新都重绑当前地图的 MapStats：
             // 主菜单阶段解析到的那份是旧对象，世界一换，年份就永远停在 0。
             RebindStats();

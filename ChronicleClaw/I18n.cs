@@ -167,6 +167,12 @@ namespace ChronicleClaw
             return r;
         }
 
+        /// <summary>按当前语言直取整句（用于已含人名等专有名词的三语模板；配 L.RawLabel 绘制，不再过 T 的子串替换）。</summary>
+        internal static string Tr(string zh, string en, string ru)
+        {
+            return Current == Lang.En ? en : (Current == Lang.Ru ? ru : zh);
+        }
+
         // ---------- 词典 ----------
         static void A(string zh, string en, string ru)
         {
@@ -182,6 +188,34 @@ namespace ChronicleClaw
 
         static void BuildMap()
         {
+            // === v0.6.0：志页/小传/谋战碎片前置正则（必须在通用「第 N 年」与词表子串之前） ===
+            P(@"第?\s*(-?\d+)\s*年\s*(\d+)\s*月\s*(\d+)\s*日", "Year $1, month $2, day $3", "год $1, месяц $2, день $3");
+            P(@"^历任将（([\d,]+)\s*任）$", "Commanders ($1)", "Командиры ($1)");
+            P(@"^城邑（([\d,]+)）$", "Cities ($1)", "Города ($1)");
+            P(@"^邦交与战事（([\d,]+)）$", "Diplomacy & wars ($1)", "Дипломатия и войны ($1)");
+            P(@"^奉为国教之国（([\d,]+)）$", "Kingdoms with this state religion ($1)", "Государства с этой религией ($1)");
+            P(@"^奉行此文化之国（([\d,]+)）$", "Kingdoms with this culture ($1)", "Государства с этой культурой ($1)");
+            P(@"^通行此语之国（([\d,]+)）$", "Kingdoms speaking this language ($1)", "Государства с этим языком ($1)");
+            P(@"^以此为王室之国（([\d,]+)）$", "Kingdoms of this royal clan ($1)", "Государства этого рода ($1)");
+            P(@"^相关王国（([\d,]+)）$", "Related kingdoms ($1)", "Связанные государства ($1)");
+            P(@"·\s*历\s*(-?[\d,]+)\s*年", "· $1 yrs", "· $1 л.");
+            P(@"至第\s*(-?[\d,]+)\s*年", "to Year $1", "до года $1");
+            P(@"第\s*(-?\d+)\s*年立", "founded Year $1", "основан в году $1");
+            P(@"（国龄\s*(-?\d+)\s*年）", " (age $1 yrs)", " (возраст $1 л.)");
+            P(@"（城龄\s*(-?\d+)\s*年）", " (age $1 yrs)", " (возраст $1 л.)");
+            P(@"（历\s*(-?\d+)\s*年）", "($1 yrs)", "($1 л.)");
+            P(@"([\d,]+)\s*格（([\d,]+)\s*区）", "$1 tiles ($2 zones)", "$1 клеток ($2 зон)");
+            P(@"^([\d,]+)\s*部$", "$1 books", "$1 книг");
+            P(@"^([\d,]+)\s*任$", "rulers: $1", "правителей: $1");
+            P(@"（峰\s*([\d,]+)）", "(peak $1)", "(пик $1)");
+            P(@"……另有\s*([\d,]+)\s*座。", "... and $1 more cities.", "... и ещё $1 городов.");
+            P(@"……另有\s*([\d,]+)\s*人。", "... and $1 more people.", "... и ещё $1 человек.");
+            P(@"(?<![\u4e00-\u9fff])卒\s+([\d,]+)", "d. $1", "ум. $1");
+            P(@"(?<![\u4e00-\u9fff])亡\s+([\d,]+)", "fell $1", "пал $1");
+            P(@"(?<![\u4e00-\u9fff])毁\s+([\d,]+)", "ruined $1", "разр. $1");
+            P(@"(?<![\u4e00-\u9fff])解\s+([\d,]+)", "disbanded $1", "распущ. $1");
+            P(@"(?<![\u4e00-\u9fff])散\s+([\d,]+)", "diss. $1", "расформ. $1");
+
             // === 带数字的句式：先跑，躲避「第 N 年」通用规则 ===
             P(@"第\s*([\d,]+)\s*[–-]\s*([\d,]+)\s*年，共\s*([\d,]+)\s*年，无卷。史钳自第\s*([\d,]+)\s*年始录。",
               "Years $1–$2 ($3 years in total), no volume. The Chronicle begins in Year $4. ",
@@ -504,6 +538,52 @@ namespace ChronicleClaw
             A("爆炸亡累计=", "Explosion deaths=", "Смертей от взрывов="); A("神力钩=", "Power hooks=", "Крючки сил=");
             A("取不到", "unavailable", "недоступно"); A("异常=", "Error=", "Ошибка="); A("失败", "failed", "не удалось");
 
+            // === v0.6.0：志页键名、节标题与状态短词补全（A 幂等，已存在的自动跳过） ===
+            A("描述", "Description", "Описание"); A("立国", "Founded", "Основание"); A("立城", "Founded", "Основание");
+            A("始立", "Established", "Основание"); A("始祖物种", "Founding species", "Вид-основатель"); A("主要物种", "Main species", "Основной вид");
+            A("物种", "Species", "Вид"); A("性格", "Temperament", "Характер"); A("名望", "Renown", "Известность");
+            A("联盟", "Alliance", "Союз"); A("忠诚", "Loyalty", "Лояльность"); A("储粮", "Food stores", "Запасы еды");
+            A("民力", "Max population", "Макс. население"); A("创立者", "Founder", "Основатель"); A("创始之地", "Founding place", "Место основания");
+            A("创始之国", "Founding kingdom", "Государство-основатель"); A("创始氏族", "Founding clan", "Клан-основатель"); A("典籍", "Books", "Книги");
+            A("言者", "Speakers", "Говорящие"); A("年龄", "Age", "Возраст"); A("性别", "Sex", "Пол");
+            A("族类", "Species", "Вид"); A("籍贯", "Origin", "Происхождение"); A("城邑", "Cities", "Города");
+            A("信仰", "Faith", "Вера"); A("职业", "Occupation", "Занятие"); A("特质", "Traits", "Черты");
+            A("欢乐", "Happy", "Радость"); A("语录", "Quote", "Цитата"); A("寿命", "Lifespan", "Продолжительность жизни");
+            A("子女", "Children", "Дети"); A("财富", "Wealth", "Богатство"); A("栏目", "Category", "Рубрика");
+            A("将", "Commander", "Полководец"); A("属城", "City", "Город"); A("成员", "Members", "Участники");
+            A("盟约", "Pact", "Договор"); A("历任将", "Past commanders", "Бывшие командиры"); A("疆域", "Territory", "Территория");
+            A("双方", "Belligerents", "Стороны"); A("谋划者", "Plotter", "Заговорщик"); A("所图", "Scheme", "Замысел");
+            A("目标", "Target", "Цель"); A("起意", "Began", "Начало"); A("了结", "Ended", "Завершение");
+            A("历时", "Duration", "Длительность"); A("战起", "War began", "Начало войны"); A("和议", "Peace", "Мир");
+            A("纪略", "Overview", "Обзор"); A("国史", "History of the Realm", "История государства");
+            A("奉为国教之国", "Kingdoms with this state religion", "Государства с этой религией");
+            A("奉行此文化之国", "Kingdoms with this culture", "Государства с этой культурой");
+            A("通行此语之国", "Kingdoms speaking this language", "Государства с этим языком");
+            A("以此为王室之国", "Kingdoms of this royal clan", "Государства этого рода");
+            A("相关王国", "Related kingdoms", "Связанные государства");
+            A("（档中未记其事）", "(not recorded in the archive)", "(не записано в архиве)");
+            A("（档中未记城邑）", "(no cities recorded)", "(города не записаны)");
+            A("（史册未载战事）", "(no wars recorded in the chronicle)", "(войны в хронике не записаны)");
+            A("事成", "succeeded", "успех"); A("事败", "failed", "провал"); A("未竟", "unfinished", "не завершено");
+            A("未和", "ongoing", "не завершена"); A("阴谋", "Intrigue", "Интрига"); A("战争", "War", "Война");
+            A("未载名目", "unnamed plot", "без названия"); A("所图在 ", "targeting ", "цель: ");
+            A("史册未载", "not recorded", "не записано"); A("未竟（未见了结）", "unfinished (no end recorded)", "не завершено (конец не записан)");
+            A("未和（史册未载）", "ongoing (end not recorded)", "идёт (конец не записан)"); A("不足一年", "less than a year", "менее года");
+            A("纪事（", "Records (", "Записи (");
+            A("国王", "King", "Король"); A("城主", "Mayor", "Глава города"); A("军团长", "Commander", "Командир");
+            A("领袖", "Leader", "Лидер"); A("勇士", "Warrior", "Воин"); A("强者", "Champion", "Силач");
+            A("长寿", "Long-lived", "Долгожитель"); A("富豪", "Wealthy", "Богач"); A("多子", "Prolific", "Многодетный");
+            A("神眷", "God-favored", "Любимец бога"); A("男", "Male", "Муж"); A("女", "Female", "Жен");
+            A("寿终", "old age", "естественная смерть"); A("饥馑", "starvation", "голод"); A("被噬", "eaten", "съеден");
+            A("火焚", "fire", "огонь"); A("酸蚀", "acid", "кислота"); A("重压", "crushing", "раздавлен");
+            A("瘟疫", "plague", "чума"); A("疫病", "infection", "инфекция"); A("肿瘤", "tumor", "опухоль");
+            A("神罚", "divine wrath", "кара божья"); A("兵刃", "in battle", "оружие"); A("爆炸", "explosion", "взрыв");
+            A("溺水", "drowning", "утопление"); A("水厄", "water", "вода"); A("其他", "other", "прочее");
+            A("本线", "This line", "Эта линия");
+            A("生平", "Life", "Жизнь"); A("小传", "Biography", "Биография"); A("心境", "Mood", "Настроение");
+            A("平淡", "Content", "Спокойствие"); A("愁苦", "Sorrowful", "Печаль");
+            A("旧主", "Former ruler", "Бывший правитель"); A("名士", "Notable", "Знатный");
+            A("君主", "Monarch", "Монарх"); A("先贤", "Forebear", "Предок"); A("全部线", "All lines", "Все линии");
             // 长键优先：短键（如「年」「条」）不能先吃掉长词里的字
             _keys.Sort(delegate (string a, string b) { return b.Length.CompareTo(a.Length); });
         }

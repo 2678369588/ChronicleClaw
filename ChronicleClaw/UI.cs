@@ -50,6 +50,16 @@ namespace ChronicleClaw
             return GUILayout.Button(content, options);
         }
 
+        // ---------- 直绘（不过 I18n.T：用于已含人名/特质名的三语整句，防子串二次替换弄乱专名） ----------
+        internal static void RawLabel(string text, params GUILayoutOption[] options)
+        { GUILayout.Label(text, options); }
+
+        internal static void RawLabel(string text, GUIStyle style, params GUILayoutOption[] options)
+        { GUILayout.Label(text, style, options); }
+
+        internal static bool RawButton(string text, GUIStyle style, params GUILayoutOption[] options)
+        { return GUILayout.Button(text, style, options); }
+
         // ---------- GUILayout.Toggle ----------
         internal static bool Toggle(bool value, string text, GUIStyle style, params GUILayoutOption[] options)
         { return GUILayout.Toggle(value, I18n.T(text), style, options); }

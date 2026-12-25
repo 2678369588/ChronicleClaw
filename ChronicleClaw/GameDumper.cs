@@ -241,19 +241,35 @@ namespace ChronicleClaw
         }
 
         /// <summary>把物种上「死亡时会引发什么」的字段全列出来（蟹斯拉死→核爆就在这些字段里）。</summary>
+        static readonly Dictionary<Type, FieldInfo[]> _deathFlagFields = new Dictionary<Type, FieldInfo[]>();
+        static bool IsDeathFlagField(string name)
+        {
+            // 与原 ToLowerInvariant().Contains(...) 对 ASCII 关键字判定完全一致，但零字符串分配
+            return name.IndexOf("explo", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   name.IndexOf("nuke", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   name.IndexOf("bomb", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   name.IndexOf("nuclear", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   name.IndexOf("death", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   name.IndexOf("die", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   name.IndexOf("corpse", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   name.IndexOf("boom", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
         static string DeathFlags(object asset)
         {
             StringBuilder sb = new StringBuilder();
             try
             {
                 Type t = asset.GetType();
-                FieldInfo[] fs = t.GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                FieldInfo[] fs;
+                if (!_deathFlagFields.TryGetValue(t, out fs))
+                {
+                    fs = t.GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                    _deathFlagFields[t] = fs;
+                }
                 for (int i = 0; i < fs.Length; i++)
                 {
-                    string n = fs[i].Name.ToLowerInvariant();
-                    if (!(n.Contains("explo") || n.Contains("nuke") || n.Contains("bomb") ||
-                          n.Contains("nuclear") || n.Contains("death") || n.Contains("die") ||
-                          n.Contains("corpse") || n.Contains("boom"))) continue;
+                    if (!IsDeathFlagField(fs[i].Name)) continue;
                     object v = null;
                     try { v = fs[i].GetValue(asset); } catch { }
                     string s = v == null ? "null" : v.ToString();

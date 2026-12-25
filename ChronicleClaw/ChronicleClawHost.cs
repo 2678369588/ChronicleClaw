@@ -91,6 +91,63 @@ namespace ChronicleClaw
         static readonly string[] GazeGroupNames = { "氏 族", "宗 教", "文 化", "语 言", "军 队", "联 盟" };
         static readonly string[] GazeGroupKinds = { "clan", "religion", "culture", "language", "army", "alliance" };
         int _bio = -1;         // 当前选中的列传
+        List<Chronicler.BioRow> _biosDrawSnap;   // 本次 Layout/Repaint 共用的人物快照（防 Poll/重建在两次事件间改列表）
+        bool _bioRebuildReq = false;             // DrawGaze 只置请求，真正 BuildBios 放到 Update 执行（勿在 OnGUI 内重建列表）
+        bool _bioKeepSel = false;
+        int _pendBioToggle = -2;                 // -2 无；其余为快照下标（点击卡片切换选中，延后到 Update 改 _bio）
+        string _pendBioCat = null;               // 待切换栏目（延后到 Update）
+        bool _pendArtToggle = false;             // 「受神触碰者」展开/收起延后到 Update
+        bool _pendLineChipFlip = false;          // 世界史「本线」筛选切换延后到 Update
+
+        List<Chronicler.BioRow> BiosForDraw()
+        {
+            Event ev = Event.current;
+            if (_biosDrawSnap == null || (ev != null && ev.type == EventType.Layout))
+                _biosDrawSnap = new List<Chronicler.BioRow>(Chronicler.Bios);
+            return _biosDrawSnap;
+        }
+
+        static int CountBioCatIn(List<Chronicler.BioRow> src, string catKey)
+        {
+            if (src == null) return 0;
+            if (string.IsNullOrEmpty(catKey)) return src.Count;
+            int n = 0;
+            for (int i = 0; i < src.Count; i++) if (src[i].HasCat(catKey)) n++;
+            return n;
+        }
+
+        void ApplyDeferredUiState()
+        {
+            if (_bioRebuildReq)
+            {
+                _bioRebuildReq = false;
+                string keepName = _bioKeepSel && _bio >= 0 && _bio < Chronicler.Bios.Count ? Chronicler.Bios[_bio].name : null;
+                _bioKeepSel = false;
+                Chronicler.BuildBios();
+                if (keepName != null)
+                {
+                    int nb = -1;
+                    for (int i = 0; i < Chronicler.Bios.Count; i++) if (Chronicler.Bios[i].name == keepName) { nb = i; break; }
+                    _bio = nb;
+                }
+                else if (_bio >= Chronicler.Bios.Count) _bio = -1;
+            }
+            if (_pendBioCat != null)
+            {
+                _bioCat = _pendBioCat;
+                _bio = -1;
+                _pendBioCat = null;
+                _scrollBody = Vector2.zero;
+            }
+            if (_pendBioToggle != -2)
+            {
+                int w = _pendBioToggle;
+                _pendBioToggle = -2;
+                _bio = (_bio == w ? -1 : w);
+            }
+            if (_pendArtToggle) { _showArtifacts = !_showArtifacts; _pendArtToggle = false; }
+            if (_pendLineChipFlip) { _onlyThisLine = !_onlyThisLine; _pendLineChipFlip = false; }
+        }
         string _bioStamp = "";
         int _bioVer = -1;      // 实时刷新：上次建人物志时的档案版本
         float _bioBuildAt;     // 上次建人物志的时刻
@@ -176,7 +233,8 @@ namespace ChronicleClaw
         {
             try
             {
-                SyncGamePointerBlock();
+                ApplyDeferredUiState();
+                long _spT0 = System.Diagnostics.Stopwatch.GetTimestamp(); try { SyncGamePointerBlock(); } finally { Chronicler.WarnSlowBlock("Host.SyncGamePointerBlock", _spT0); }
                 Chronicler.Poll(Time.unscaledDeltaTime);
                 // F9 只由 OnGUI 的 Event 分支处理：两处都写会同一帧切两次，正反抵消，
                 // 表现就是「按 F9 没反应」（2026-12-08 实测踩到）。
@@ -1201,6 +1259,8 @@ namespace ChronicleClaw
         float _visTotal;
         int _drawFrom = -1, _drawTo = -1;           // 本帧要画的区间：只在 Layout 事件里算
         int _visCount = -1, _visCentury = -2;
+        bool _onlyThisLine = false, _visOnlyLine = false;
+        int _visLineNo = -1;
         float _visWidth = -1f, _visBuiltAt = -999f;
         object _visFirst;
         List<int> _cents = new List<int>();
@@ -1230,6 +1290,10 @@ namespace ChronicleClaw
                 _search = "";
                 _visCount = -1;
             }
+            string lineChipTxt = _onlyThisLine ? "本线" : "全部线";
+            float lineChipW = Mathf.Max(_fs * 4.6f, TextW(_chip, I18n.T(lineChipTxt)) + 22f);
+            if (L.Button(lineChipTxt, _onlyThisLine ? _subOn : _chip, GUILayout.Width(lineChipW), GUILayout.Height(RowH(6))))
+                _pendLineChipFlip = true;   // 延后到 Update 改筛选；索引在下一个 Layout 事件重建
             float histDirW = Mathf.Max(_fs * 4.6f, TextW(_chip, I18n.T("历史目录")) + 12f);
             if (L.Button("历史目录", _chip, GUILayout.Width(histDirW), GUILayout.Height(RowH(6))))
                 Chronicler.OpenHistoryFolder();
@@ -1345,9 +1409,10 @@ namespace ChronicleClaw
                 {
                     if (Chronicler.CfgBool("jump_map"))
                     {
-                        if (hit.x >= 0 && hit.y >= 0)
+                        int jx, jy;
+                        if (ResolveEntryPos(hit, out jx, out jy))
                         {
-                            if (!GameBridge.JumpMap(hit.x, hit.y)) NoCoord();
+                            if (!GameBridge.JumpMap(jx, jy)) NoCoord();
                         }
                         else NoCoord();
                     }
@@ -1394,12 +1459,14 @@ namespace ChronicleClaw
         void BuildBodyIndex(List<Chronicler.Entry> es, float w)
         {
             bool stale = _visCount != es.Count || _visCentury != _century ||
+                         _visOnlyLine != _onlyThisLine || (_onlyThisLine && _visLineNo != Chronicler.CurrentLineIndex) ||
                          Math.Abs(_visWidth - w) >= 2f || !ReferenceEquals(_visFirst, es[0]);
             if (!stale) return;
             float now = Time.realtimeSinceStartup;
-            if (_pendingJump < 0 && now - _visBuiltAt < 0.4f && _visIdx.Count > 0) return;
+            if (_pendingJump < 0 && _visOnlyLine == _onlyThisLine && now - _visBuiltAt < 0.4f && _visIdx.Count > 0) return;
             _visBuiltAt = now;
             _visCount = es.Count; _visCentury = _century; _visWidth = w; _visFirst = es[0];
+            _visOnlyLine = _onlyThisLine; _visLineNo = Chronicler.CurrentLineIndex;
 
             // 行文本缓存：与 Entries 逐条对齐，条目数或宽度变了才重建
             if (_cLine.Count != es.Count || Math.Abs(_cWidth - w) >= 2f || !ReferenceEquals(_cFirst, es[0]))
@@ -1416,6 +1483,7 @@ namespace ChronicleClaw
             {
                 Chronicler.Entry en = es[i];
                 if (_century >= 0 && (en.year < _century || en.year > _century + 99)) continue;
+                if (_onlyThisLine && en.line != Chronicler.CurrentLineIndex) continue;
                 float h = BodyLineHeight(_cLine[i], w);
                 if (en.year != lastYear) { lastYear = en.year; h += 26f; }
                 _visIdx.Add(i); _visOff.Add(off); _visH.Add(h);
@@ -1514,6 +1582,30 @@ namespace ChronicleClaw
             }
         }
 
+        /// <summary>条目自身坐标缺失时，按 eid 里的实体（优先王国/城市，其次其他实体）回退查活档案坐标。</summary>
+        static bool ResolveEntryPos(Chronicler.Entry hit, out int jx, out int jy)
+        {
+            jx = -1; jy = -1;
+            if (hit == null) return false;
+            if (hit.x >= 0 && hit.y >= 0) { jx = hit.x; jy = hit.y; return true; }
+            if (string.IsNullOrEmpty(hit.eid)) return false;
+            string[] ps = hit.eid.Split('|');
+            for (int pass = 0; pass < 2; pass++)
+            {
+                for (int i = 0; i < ps.Length; i++)
+                {
+                    string p = ps[i];
+                    bool mainEnt = p.StartsWith("K:", StringComparison.Ordinal) || p.StartsWith("C:", StringComparison.Ordinal);
+                    if ((pass == 0) != mainEnt) continue;
+                    Registry.Row r = Registry.Find(p);
+                    if (r == null) continue;
+                    int x = r.Num("x", -1), y = r.Num("y", -1);
+                    if (x >= 0 && y >= 0) { jx = x; jy = y; return true; }
+                }
+            }
+            return false;
+        }
+
         static void NoCoord()
         {
             Chronicler.LastMessage = "此条无坐标，未跳地图。";
@@ -1538,23 +1630,14 @@ namespace ChronicleClaw
                 _bioStamp = stamp;
                 _bioVer = Registry.Version;
                 _bioBuildAt = Time.realtimeSinceStartup;
-                Chronicler.BuildBios();
-                if (_bio >= Chronicler.Bios.Count) _bio = -1;
+                if (!_bioRebuildReq) { _bioKeepSel = false; _bioRebuildReq = true; }
             }
             else if (_gaze == 3 && Registry.Version != _bioVer && Time.realtimeSinceStartup - _bioBuildAt > 3f)
             {
-                // 实时：活档案有新采样（年龄/身份/语录/卒年…）时隔几秒重建一次人物志
+                // 实时：活档案有新采样（年龄/身份/语录/卒年…）时隔几秒重建一次人物志（放到 Update 中做，绝不在 OnGUI 内清空重建列表）
                 _bioVer = Registry.Version;
                 _bioBuildAt = Time.realtimeSinceStartup;
-                string keep = (_bio >= 0 && _bio < Chronicler.Bios.Count) ? Chronicler.Bios[_bio].name : null;
-                Chronicler.BuildBios();
-                if (keep != null)
-                {
-                    int ni = -1;
-                    for (int i = 0; i < Chronicler.Bios.Count; i++) if (Chronicler.Bios[i].name == keep) { ni = i; break; }
-                    _bio = ni;
-                }
-                if (_bio >= Chronicler.Bios.Count) _bio = -1;
+                if (!_bioRebuildReq) { _bioKeepSel = _bio >= 0; _bioRebuildReq = true; }
             }
 
             GUILayout.BeginHorizontal();
@@ -1635,7 +1718,7 @@ namespace ChronicleClaw
 
             // 诊断渲染自测：首次进神鉴时自动打开第一条，省得用手点（合成鼠标在本机被拦）
             if (_diagTab && !_diagSel && !_diagList && _gaze == 3 && Chronicler.Bios.Count > 0)
-            { _bio = 0; _diagSel = true; }
+            { _pendBioToggle = 0; _diagSel = true; }
 
             if (_diagTab && !_diagSel && !_diagList && _gaze != 3)
             {
@@ -1706,6 +1789,23 @@ namespace ChronicleClaw
             L.Label(k, _kvKey, GUILayout.Width(KvKeyW()));
             L.Label(v, _kvVal);
             GUILayout.EndHorizontal();
+        }
+
+        void GazeKVRaw(string k, string v)
+        {
+            GUILayout.BeginHorizontal();
+            L.Label(k, _kvKey, GUILayout.Width(KvKeyW()));
+            L.RawLabel(v, _kvVal);
+            GUILayout.EndHorizontal();
+        }
+
+        void GazeSectionRaw(string title)
+        {
+            GUILayout.Space(9);
+            L.Label("", _sep, GUILayout.Height(1));
+            GUILayout.Space(2);
+            L.RawLabel(title, _h1);
+            GUILayout.Space(1);
         }
 
         // 属性名左列按全部可能用到的名字实测最宽者（外文名更长；固定 4.8 字宽会把英文/俄文属性名裁掉）
@@ -1829,7 +1929,7 @@ namespace ChronicleClaw
             // 标题行：返回 + 执笔蟹 + 《志》 + 状态
             GUILayout.BeginHorizontal();
             if (L.Button("← 目录", _chip, GUILayout.Height(RowH(8)),
-                                 GUILayout.Width(_fs * 4.4f)))
+                                 GUILayout.Width(Mathf.Max(_fs * 4.4f, TextW(_chip, I18n.T("← 目录")) + 22f))))
             { _sel = ""; _scrollBody = Vector2.zero; return; }
             GUILayout.Space(4);
             if (_crabSmall != null)
@@ -1859,7 +1959,7 @@ namespace ChronicleClaw
                 GazeSection("纪略");
                 List<string> gdig = GroupDigest(r);
                 if (gdig.Count == 0) L.Label("（档中未记其事）", _meta);
-                for (int i = 0; i < gdig.Count; i++) L.Label(gdig[i], _meta);
+                for (int i = 0; i < gdig.Count; i++) L.RawLabel(gdig[i], _meta);
             }
 
             // 「国史」提要（2026-12-21）：照王国史大纲拣可考者成句——族属与立国 / 国祚 / 极盛 / 政俗文教 / 邦交。
@@ -1868,7 +1968,7 @@ namespace ChronicleClaw
             {
                 GazeSection("国史");
                 List<string> dig = KingdomDigest(r);
-                for (int i = 0; i < dig.Count; i++) L.Label(dig[i], _meta);
+                for (int i = 0; i < dig.Count; i++) L.RawLabel(dig[i], _meta);
             }
 
             GazeSection("属性");
@@ -1900,7 +2000,7 @@ namespace ChronicleClaw
                 else if (sp.Length > 0) GazeKV("物种", sp);
                 if (orig.Length > 0 && sp.Length > 0 && sp != orig) GazeKV("主要物种", sp);
                 string tr = r.Get("traits");
-                if (tr.Length > 0) GazeKV("性格", tr);
+                if (tr.Length > 0) GazeKVRaw("性格", tr);
                 string ren = r.Get("ren");
                 if (ren.Length > 0) GazeKV("名望", ren);
                 string al = r.Get("alliance");
@@ -1921,7 +2021,7 @@ namespace ChronicleClaw
                 string sp = r.Get("sp");
                 if (sp.Length > 0) GazeKV("物种", sp);
                 string tr = r.Get("traits");
-                if (tr.Length > 0) GazeKV("性格", tr);
+                if (tr.Length > 0) GazeKVRaw("性格", tr);
                 string loy = r.Get("loy");
                 if (loy.Length > 0) GazeKV("忠诚", loy);
                 string food = r.Get("food");
@@ -2011,10 +2111,11 @@ namespace ChronicleClaw
                         for (int i = 0; i < patrons.Count; i++)
                         {
                             Registry.Row k = patrons[i];
-                            string s = "· " + Or(k.name, "(无名)") + "　" + Registry.StateText(k);
+                            string sep = I18n.Tr("　", "  ", "  ");
+                            string s = "· " + Or(k.name, I18n.Tr("(无名)", "(nameless)", "(безымянный)")) + sep + I18n.T(Registry.StateText(k));
                             string kk = k.Get("king");
-                            if (k.state == Registry.StateAlive && kk.Length > 0) s += "　今王 " + kk;
-                            L.Label(s, _meta);
+                            if (k.state == Registry.StateAlive && kk.Length > 0) s += sep + I18n.Tr("今王 ", "King: ", "Король: ") + kk;
+                            L.RawLabel(s, _meta);
                         }
                     }
                 }
@@ -2029,7 +2130,7 @@ namespace ChronicleClaw
                     L.Label("（无世系记录：此国在位者未曾更换，或史条早于本档）", _meta);
                 else
                     for (int i = 0; i < line.Count; i++)
-                        L.Label("　" + line[i], _meta);
+                        L.RawLabel((I18n.Current == I18n.Lang.Zh ? "　" : "  ") + line[i], _meta);
 
                 // 城邑（2026-12-21）：按 city 档案里记的属国 id 列；旧档没 kid 就按归属名认。
                 List<Registry.Row> cities = KingdomCities(r);
@@ -2059,8 +2160,11 @@ namespace ChronicleClaw
                     Chronicler.Entry e = wars[i];
                     string opp = Chronicler.OpponentOf(e, r);
                     string l;
-                    if (opp.Length == 0) l = e.text;
-                    else l = "第 " + e.year.ToString("N0") + " 年　与 " + opp + (e.id == "war_start" ? " 开战" : " 罢兵言和");
+                    if (opp.Length == 0) l = I18n.Current == I18n.Lang.Zh ? e.text : I18n.T(Chronicler.CnizeIds(e.text));
+                    else l = I18n.Tr(
+                        "第 " + e.year.ToString("N0") + " 年　与 " + opp + (e.id == "war_start" ? " 开战" : " 罢兵言和"),
+                        "Year " + e.year.ToString("N0") + "  · vs " + opp + (e.id == "war_start" ? " (war declared)" : " (peace)"),
+                        "Год " + e.year.ToString("N0") + "  · с " + opp + (e.id == "war_start" ? " (война)" : " (мир)"));
                     if (!wseen.Add(e.year + "|" + e.id + "|" + opp)) continue;
                     wlines.Add(l);
                 }
@@ -2069,7 +2173,7 @@ namespace ChronicleClaw
                     L.Label("（史册未载战事）", _meta);
                 else
                 {
-                    for (int i = 0; i < wlines.Count && i < 40; i++) L.Label("　" + wlines[i], _meta);
+                    for (int i = 0; i < wlines.Count && i < 40; i++) L.RawLabel(I18n.Tr("　", "  ", "  ") + wlines[i], _meta);
                     if (wlines.Count > 40) L.Label("……另有 " + (wlines.Count - 40) + " 条，见世界史。", _meta);
                 }
             }
@@ -2552,7 +2656,7 @@ namespace ChronicleClaw
         void DrawPlotRec(Chronicler.PlotRec r)
         {
             GUILayout.BeginHorizontal();
-            if (L.Button("← 目录", _chip, GUILayout.Height(RowH(8)), GUILayout.Width(_fs * 4.4f)))
+            if (L.Button("← 目录", _chip, GUILayout.Height(RowH(8)), GUILayout.Width(Mathf.Max(_fs * 4.4f, TextW(_chip, I18n.T("← 目录")) + 22f))))
             { _wuSel = ""; _scrollBody = Vector2.zero; return; }
             GUILayout.Space(4);
             L.Label("《谋 略》", _title, GUILayout.ExpandWidth(false));
@@ -2591,7 +2695,7 @@ namespace ChronicleClaw
         void DrawWarRec(Chronicler.WarRec r)
         {
             GUILayout.BeginHorizontal();
-            if (L.Button("← 目录", _chip, GUILayout.Height(RowH(8)), GUILayout.Width(_fs * 4.4f)))
+            if (L.Button("← 目录", _chip, GUILayout.Height(RowH(8)), GUILayout.Width(Mathf.Max(_fs * 4.4f, TextW(_chip, I18n.T("← 目录")) + 22f))))
             { _wuSel = ""; _scrollBody = Vector2.zero; return; }
             GUILayout.Space(4);
             L.Label("《战 事》", _title, GUILayout.ExpandWidth(false));
@@ -2711,6 +2815,7 @@ namespace ChronicleClaw
 
         List<string> KingdomDigest(Registry.Row r)
         {
+            if (I18n.Current != I18n.Lang.Zh) return KingdomDigestForeign(r);
             List<string> lines = new List<string>();
             bool gone = r.state == Registry.StateGone;
             string name = Or(r.name, "(无名)");
@@ -2809,6 +2914,147 @@ namespace ChronicleClaw
             return lines;
         }
 
+        static string FdTextTr(string fd)
+        {
+            if (string.IsNullOrEmpty(fd)) return "";
+            Match m = RxFd.Match(fd);
+            if (m.Success)
+                return I18n.Tr(fd,
+                    "Year " + m.Groups[1].Value + ", month " + m.Groups[2].Value + ", day " + m.Groups[3].Value,
+                    "год " + m.Groups[1].Value + ", месяц " + m.Groups[2].Value + ", день " + m.Groups[3].Value);
+            return I18n.T(fd);
+        }
+
+        static string JoinFirstTr(List<string> xs, int max, bool en)
+        {
+            if (xs == null || xs.Count == 0) return "";
+            int n = Math.Min(xs.Count, max);
+            string s = string.Join(", ", xs.GetRange(0, n).ToArray());
+            if (xs.Count > n) s += en ? ", etc." : " и др.";
+            return s;
+        }
+
+        static string TraitTail(string tr, bool en)
+        {
+            tr = TrimTraits(tr);
+            return tr.Length > 0 ? (en ? ": " : ": ") + tr + "." : ".";
+        }
+
+        List<string> KingdomDigestForeign(Registry.Row r)
+        {
+            List<string> lines = new List<string>();
+            bool en = I18n.Current == I18n.Lang.En;
+            bool gone = r.state == Registry.StateGone;
+            string name = Or(r.name, en ? "(nameless)" : "(безымянный)");
+            string race = r.Get("orig"); if (race.Length == 0) race = r.Get("sp");
+            string sp2 = r.Get("sp");
+            string cap = r.Get("capital");
+            string fd = r.Get("fd");
+            string founder = r.Get("founder");
+            if (founder.Length == 0)
+            {
+                List<string> kl = Chronicler.KingLine(r.id.StartsWith("K:", StringComparison.Ordinal) ? r.id.Substring(2) : "");
+                if (kl.Count > 0)
+                {
+                    string f0 = kl[0];
+                    int sp0 = f0.IndexOf('　');
+                    string fn = sp0 > 0 ? f0.Substring(0, sp0) : f0;
+                    founder = fn + (en ? " (first recorded)" : " (первый известный)");
+                }
+            }
+
+            // 一、族属与立国
+            string s1;
+            if (en)
+            {
+                s1 = name + (race.Length > 0 ? " is a realm of the " + race : " is a realm");
+                if (fd.Length > 0) s1 += ", founded in " + FdTextTr(fd);
+                if (founder.Length > 0) s1 += ", first ruler " + founder;
+                if (cap.Length > 0) s1 += ", capital " + cap;
+                if (race.Length > 0 && sp2.Length > 0 && sp2 != race) s1 += "; most of its people are now " + sp2;
+            }
+            else
+            {
+                s1 = name + (race.Length > 0 ? " — государство, народ-основатель: " + race : " — государство");
+                if (fd.Length > 0) s1 += ", основано: " + FdTextTr(fd);
+                if (founder.Length > 0) s1 += ", первый правитель: " + founder;
+                if (cap.Length > 0) s1 += ", столица: " + cap;
+                if (race.Length > 0 && sp2.Length > 0 && sp2 != race) s1 += "; ныне большинство населения: " + sp2;
+            }
+            lines.Add(s1 + ".");
+
+            // 二、国祚（存续者）
+            if (!gone)
+            {
+                List<string> ks = new List<string>();
+                int fy = FdYear(fd), age = r.Num("age", -1);
+                int span = fy >= 0 && GameBridge.Year >= fy ? GameBridge.Year - fy : (age >= 0 ? age : Registry.Span(r));
+                if (span > 0) ks.Add(en ? "standing for " + span.ToString("N0") + " years" : "существует " + span.ToString("N0") + " лет");
+                int kings = r.Num("kings", -1);
+                if (kings > 0) ks.Add(en ? kings.ToString("N0") + " rulers in succession" : "сменилось правителей: " + kings.ToString("N0"));
+                string k = r.Get("king");
+                if (k.Length > 0) ks.Add(en ? "current ruler: " + k : "нынешний правитель: " + k);
+                if (ks.Count > 0) lines.Add((en ? "The realm has been " : "Государство: ") + string.Join(en ? ", " : "; ", ks.ToArray()) + ".");
+            }
+
+            // 极盛
+            int pc = r.PeakNum("cities", -1), pp = r.PeakNum("pop", -1);
+            int pcy = r.Num("pky_cities", -1), ppy = r.Num("pky_pop", -1);
+            if (pc > 0 || pp > 0)
+            {
+                List<string> pk = new List<string>();
+                if (pc > 0) pk.Add(en ? (pc.ToString("N0") + " cities") + (pcy >= 0 ? " (Year " + pcy.ToString("N0") + ")" : "")
+                                     : (pc.ToString("N0") + " городов") + (pcy >= 0 ? " (год " + pcy.ToString("N0") + ")" : ""));
+                if (pp > 0) pk.Add(en ? ("population " + pp.ToString("N0")) + (ppy >= 0 ? " (Year " + ppy.ToString("N0") + ")" : "")
+                                     : ("население " + pp.ToString("N0")) + (ppy >= 0 ? " (год " + ppy.ToString("N0") + ")" : ""));
+                string s3 = (en ? "At its height: " : "На пике: ") + string.Join(", ", pk.ToArray());
+                int pz = r.Num("zones", -1);
+                if (pz > 0) s3 += en ? ("; territory " + (gone ? "at its fall: " : "now: ") + (pz * 64L).ToString("N0") + " tiles")
+                                     : ("; территория " + (gone ? "на момент падения: " : "сейчас: ") + (pz * 64L).ToString("N0") + " клеток");
+                lines.Add(s3 + ".");
+            }
+
+            // 军旅
+            List<Registry.Row> armys = Registry.Rows(Registry.KindGroup, "army", -1);
+            List<string> aNames = new List<string>();
+            for (int i = 0; i < armys.Count; i++)
+            {
+                string ak = armys[i].Get("kingdom");
+                if (ak.Length == 0) continue;
+                if (ak == r.name || r.alias.Contains(ak)) aNames.Add(armys[i].name);
+            }
+            if (aNames.Count > 0)
+                lines.Add(en ? "Armies recorded: " + aNames.Count.ToString("N0") + " (" + JoinFirstTr(aNames, 4, true) + ")."
+                            : "Упомянуто армий: " + aNames.Count.ToString("N0") + " (" + JoinFirstTr(aNames, 4, false) + ").");
+
+            // 政俗文教
+            string tr = r.Get("traits");
+            string clan = r.Get("clan"), rel = r.Get("religion"), cul = r.Get("culture"), lang = r.Get("language");
+            if (tr.Length > 0) lines.Add((en ? "Customs of rule: " : "Обычаи правления: ") + TrimTraits(tr) + ".");
+            if (clan.Length > 0) lines.Add((en ? "Royal clan: " : "Королевский клан: ") + clan + TraitTail(GroupTraitsByName("clan", clan), en));
+            if (rel.Length > 0) lines.Add((en ? "State religion: " : "Государственная религия: ") + rel + TraitTail(GroupTraitsByName("religion", rel), en));
+            if (cul.Length > 0) lines.Add((en ? "Culture: " : "Культура: ") + cul + TraitTail(GroupTraitsByName("culture", cul), en));
+            if (lang.Length > 0) lines.Add((en ? "Language: " : "Язык: ") + lang + TraitTail(GroupTraitsByName("language", lang), en));
+
+            // 邦交战事
+            List<Chronicler.Entry> wars = Chronicler.WarEntriesOf(r);
+            if (wars.Count > 0)
+            {
+                int ws = 0, we = 0;
+                List<string> foes = new List<string>();
+                for (int i = 0; i < wars.Count; i++)
+                {
+                    Chronicler.Entry e = wars[i];
+                    if (e.id == "war_start") ws++; else we++;
+                    string opp = Chronicler.OpponentOf(e, r);
+                    if (opp.Length > 0 && opp != "世间" && !foes.Contains(opp)) foes.Add(opp);
+                }
+                string s4 = en ? "Recorded wars: " + ws + "; peaces: " + we : "Войн в летописи: " + ws + "; мирных соглашений: " + we;
+                if (foes.Count > 0) s4 += en ? "; fought against " + JoinFirstTr(foes, 8, true) : "; воевало с: " + JoinFirstTr(foes, 8, false);
+                lines.Add(s4 + ".");
+            }
+            return lines;
+        }
         // ---------- 群体志 · 纪略 与分节（2026-12-21 加） ----------
         // 王国志照大纲补齐之后，群体六类（氏族/宗教/文化/语言/军队/联盟）相应补：
         //   纪略 GroupDigest —— 始立与创者 / 教义·习俗·文法·血脉 / 盛衰（峰值带年份）/ 典籍 / 奉行之国 / 历任将 / 盟约列国
@@ -2872,6 +3118,7 @@ namespace ChronicleClaw
 
         List<string> GroupDigest(Registry.Row r)
         {
+            if (I18n.Current != I18n.Lang.Zh) return GroupDigestForeign(r);
             List<string> lines = new List<string>();
             if (r == null || r.kind != Registry.KindGroup) return lines;
             string name = Or(r.name, "(无名)");
@@ -3001,6 +3248,8 @@ namespace ChronicleClaw
 
         void DrawBios()
 {
+            List<Chronicler.BioRow> bios = BiosForDraw();
+            if (I18n.Current != I18n.Lang.Zh) { DrawBiosForeign(); return; }
             // 栏目片：全部 / 国王 / 领袖 / 勇士 / 强者 / 长寿 / 富豪 / 多子 / 名望 / 神眷（按可用宽度换行）
             float avail = Mathf.Max(220f, Mathf.Max(300f, _rect.width - 28f) - _fs * 9.6f - 26f);
             GUILayout.BeginHorizontal();
@@ -3008,44 +3257,21 @@ namespace ChronicleClaw
             for (int i = 0; i < BioCatKeys.Length; i++)
             {
                 string key = BioCatKeys[i];
-                int cnt = Chronicler.CountBioCat(key);
+                int cnt = CountBioCatIn(bios, key);
                 if (key.Length > 0 && cnt == 0) continue;
                 string lbl = BioCatName(key) + " " + cnt;
                 float w = TextW(_chip, I18n.T(lbl)) + 22f;
                 if (hx > 0f && hx + w > avail) { GUILayout.EndHorizontal(); GUILayout.BeginHorizontal(); hx = 0f; }
                 if (L.Button(lbl, _bioCat == key ? _subOn : _chip, GUILayout.Height(RowH(7)), GUILayout.Width(w)))
-                { _bioCat = key; _bio = -1; _scrollBody = Vector2.zero; }
+                { _pendBioCat = key; }
                 GUILayout.Space(4f); hx += w + 4f;
             }
             GUILayout.EndHorizontal();
             GUILayout.Space(3);
 
-            int shown = 0;
-            for (int i = 0; i < Chronicler.Bios.Count; i++)
+            if (_bio >= 0 && _bio < bios.Count)
             {
-                Chronicler.BioRow b = Chronicler.Bios[i];
-                if (_filter == 0 && b.dead) continue;
-                if (_filter == 1 && !b.dead) continue;
-                if (!b.HasCat(_bioCat)) continue;
-                shown++;
-                string main = (b.dead ? "† " : "· ") + b.name + "　" + b.title;
-                string sub = b.title == "王"
-                    ? (b.dead ? "卒于第 " + b.death.ToString("N0") + " 年"
-                              : "在位 " + b.tenure.ToString("N0") + " 年")
-                    : (b.dead ? "卒于第 " + b.death.ToString("N0") + " 年"
-                              : "见于史 " + b.tenure.ToString("N0") + " 年");
-                sub += "　缘：" + b.reason;
-                if (!string.IsNullOrEmpty(b.role) && b.role != "国王" && b.role != b.title) sub += "　" + b.role;
-                if (b.age >= 0) sub += "　" + (b.dead ? "享年约 " : "年约 ") + b.age.ToString("N0") + " 岁";
-                if (!string.IsNullOrEmpty(b.kingdom)) sub += "　" + b.kingdom;
-                if (b.kills >= 0) sub += "　击杀 " + b.kills;
-                if (L.Button(main + "\n" + sub, b.dead ? _cardDim : _card)) _bio = (_bio == i ? -1 : i);
-            }
-            if (shown == 0) L.Label(_bioCat.Length > 0 ? "此栏暂无人物。" : "尚无可立传之人。", _meta);
-
-            if (_bio >= 0 && _bio < Chronicler.Bios.Count)
-            {
-                Chronicler.BioRow b = Chronicler.Bios[_bio];
+                Chronicler.BioRow b = bios[_bio];
                 GazeSection(b.name + " 传");
                 if (!string.IsNullOrEmpty(b.summary)) GazeKV("小传", b.summary);
                 if (!string.IsNullOrEmpty(b.quote)) GazeKV("语录", b.quote);
@@ -3083,12 +3309,36 @@ namespace ChronicleClaw
                     : "今尚在世");
             }
 
+            int shown = 0;
+            for (int i = 0; i < bios.Count; i++)
+            {
+                Chronicler.BioRow b = bios[i];
+                if (_filter == 0 && b.dead) continue;
+                if (_filter == 1 && !b.dead) continue;
+                if (!b.HasCat(_bioCat)) continue;
+                shown++;
+                string main = (b.dead ? "† " : "· ") + b.name + "　" + b.title;
+                string sub = b.title == "王"
+                    ? (b.dead ? "卒于第 " + b.death.ToString("N0") + " 年"
+                              : "在位 " + b.tenure.ToString("N0") + " 年")
+                    : (b.dead ? "卒于第 " + b.death.ToString("N0") + " 年"
+                              : "见于史 " + b.tenure.ToString("N0") + " 年");
+                sub += "　缘：" + b.reason;
+                if (!string.IsNullOrEmpty(b.role) && b.role != "国王" && b.role != b.title) sub += "　" + b.role;
+                if (b.age >= 0) sub += "　" + (b.dead ? "享年约 " : "年约 ") + b.age.ToString("N0") + " 岁";
+                if (!string.IsNullOrEmpty(b.kingdom)) sub += "　" + b.kingdom;
+                if (b.kills >= 0) sub += "　击杀 " + b.kills;
+                if (L.Button(main + "\n" + sub, _bio == i ? _subOn : (b.dead ? _cardDim : _card))) _pendBioToggle = i;
+            }
+            if (shown == 0) L.Label(_bioCat.Length > 0 ? "此栏暂无人物。" : "尚无可立传之人。", _meta);
+
+
             if (Chronicler.Artifacts.Count > 0)
             {
                 GazeSection("受神触碰者");
                 if (L.Button("另有受神触碰者 " + Chronicler.Artifacts.Count + " 人" +
                                      (_showArtifacts ? "（收起）" : "（展开）"), _card))
-                    _showArtifacts = !_showArtifacts;
+                    _pendArtToggle = true;
                 if (_showArtifacts)
                 {
                     for (int i = 0; i < Chronicler.Artifacts.Count && i < 300; i++)
@@ -3102,6 +3352,390 @@ namespace ChronicleClaw
             }
         }
 
+        List<string> GroupDigestForeign(Registry.Row r)
+        {
+            List<string> lines = new List<string>();
+            bool en = I18n.Current == I18n.Lang.En;
+            if (r == null || r.kind != Registry.KindGroup) return lines;
+            string name = Or(r.name, en ? "(nameless)" : "(безымянный)");
+            bool gone = r.state == Registry.StateGone;
+            string sub = r.sub ?? "";
+            string sp = r.Get("sp");
+            string fd = r.Get("fd");
+            string creator = r.Get("creator"), ccity = r.Get("ccity"), ckingdom = r.Get("ckingdom");
+            string tr = TrimTraits(r.Get("traits"));
+            string place = ccity.Length > 0 && ckingdom.Length > 0 && ccity != ckingdom ? ccity + " (" + ckingdom + ")"
+                         : ccity.Length > 0 ? ccity : ckingdom;
+
+            if (sub == "religion" || sub == "culture" || sub == "language" || sub == "clan")
+            {
+                string s;
+                if (en)
+                {
+                    string kindWord = sub == "religion" ? "faith" : sub == "culture" ? "culture" : sub == "language" ? "language" : "clan";
+                    s = name + " " + kindWord;
+                    if (sp.Length > 0) s += ", of " + sp;
+                    if (fd.Length > 0) s += (sub == "clan" ? ", founded in " : ", began in ") + FdTextTr(fd);
+                    if (creator.Length > 0) s += (sub == "language" ? ", devised by " : ", founded by ") + creator;
+                    if (place.Length > 0)
+                        s += (sub == "clan" ? ", origin " : sub == "religion" ? ", first preached in " : sub == "language" ? ", first spoken in " : ", first practiced in ") + place;
+                }
+                else
+                {
+                    string kindWord = sub == "religion" ? "религия" : sub == "culture" ? "культура" : sub == "language" ? "язык" : "клан";
+                    s = name + " — " + kindWord;
+                    if (sp.Length > 0) s += ", вид: " + sp;
+                    if (fd.Length > 0) s += ", основан: " + FdTextTr(fd);
+                    if (creator.Length > 0) s += ", основатель: " + creator;
+                    if (place.Length > 0) s += (sub == "clan" ? ", происхождение: " : ", место зарождения: ") + place;
+                }
+                lines.Add(s + ".");
+
+                if (tr.Length > 0)
+                {
+                    string lbl = en ? (sub == "religion" ? "Tenets" : sub == "culture" ? "Customs" : sub == "language" ? "Grammar" : "Bloodline")
+                                    : (sub == "religion" ? "Учение" : sub == "culture" ? "Обычаи" : sub == "language" ? "Грамматика" : "Наследственность");
+                    lines.Add(lbl + ": " + tr + ".");
+                }
+
+                string who = en ? (sub == "religion" ? "followers" : sub == "culture" ? "adherents" : sub == "language" ? "speakers" : "members")
+                                : (sub == "religion" ? "последователей" : sub == "culture" ? "носителей" : sub == "language" ? "носителей языка" : "членов");
+                string mkey = sub == "language" && (r.PeakNum("speakers", -1) >= 0 || r.Num("speakers", -1) >= 0) ? "speakers" : "members";
+                int peak = r.PeakNum(mkey, -1), cur = r.Num(mkey, -1);
+                if (peak > 0 || cur >= 0)
+                {
+                    string s3 = "";
+                    if (peak > 0) s3 = (en ? "At peak, " : "На пике: ") + who + " " + peak.ToString("N0") +
+                        (en ? (r.Num("pky_" + mkey, -1) >= 0 ? " (Year " + r.Num("pky_" + mkey, -1).ToString("N0") + ")" : "")
+                            : (r.Num("pky_" + mkey, -1) >= 0 ? " (год " + r.Num("pky_" + mkey, -1).ToString("N0") + ")" : ""));
+                    if (cur >= 0 && (cur != peak || gone || s3.Length == 0))
+                        s3 += (s3.Length > 0 ? "; " : "") + (en ? (gone ? "at dissolution: " : "now: ") : (gone ? "на момент исчезновения: " : "сейчас: ")) + cur.ToString("N0");
+                    if (s3.Length > 0) lines.Add(s3 + ".");
+                }
+
+                int books = r.Num("books", -1);
+                if (books > 0) lines.Add(en ? "Books written: " + books.ToString("N0") + "." : "Написано книг: " + books.ToString("N0") + ".");
+
+                List<Registry.Row> patrons = GroupPatrons(r);
+                if (patrons.Count > 0)
+                {
+                    List<string> pn = new List<string>();
+                    for (int i = 0; i < patrons.Count; i++) pn.Add(Or(patrons[i].name, en ? "(nameless)" : "(безымянный)"));
+                    lines.Add(I18n.T(PatronTitle(r.sub)) + ": " + JoinFirstTr(pn, 8, en) + ".");
+                }
+            }
+            else if (sub == "army")
+            {
+                string kd = r.Get("kingdom"), cy = r.Get("ccity");
+                string s = name + (en ? " army" : " — армия");
+                if (kd.Length > 0) s += en ? ", serving " + kd : ", принадлежит: " + kd;
+                if (cy.Length > 0) s += en ? ", based in " + cy : ", гарнизон: " + cy;
+                lines.Add(s + ".");
+
+                List<string> cs = ArmyCaptainLines(r);
+                if (cs.Count > 0)
+                {
+                    string first = cs[0];
+                    int sp0 = first.IndexOf('　');
+                    if (sp0 > 0) first = first.Substring(sp0 + 1);
+                    string last = cs[cs.Count - 1];
+                    int sp1 = last.IndexOf('　');
+                    if (sp1 > 0) last = last.Substring(sp1 + 1);
+                    string s2 = en ? "Commanders: " + cs.Count.ToString("N0") + " total; first " + first
+                                   : "Командиры: всего " + cs.Count.ToString("N0") + "; первый: " + first;
+                    if (last != first) s2 += en ? "; last " + last : "; последний: " + last;
+                    lines.Add(s2 + ".");
+                }
+
+                List<Chronicler.Entry> ge = Chronicler.GroupEntriesOf(r);
+                int fy = -1;
+                for (int i = 0; i < ge.Count; i++) if (ge[i].id == "army_new") { fy = ge[i].year; break; }
+                if (fy >= 0) lines.Add(en ? "Raised in Year " + fy.ToString("N0") + "." : "Сформирована в году " + fy.ToString("N0") + ".");
+            }
+            else if (sub == "alliance")
+            {
+                string motto = TrimTraits(r.Get("motto"));
+                List<Chronicler.Entry> ge = Chronicler.GroupEntriesOf(r);
+                int fy = -1, joins = 0, leaves = 0, mott = 0;
+                for (int i = 0; i < ge.Count; i++)
+                {
+                    Chronicler.Entry e = ge[i];
+                    if (e.id == "alliance_new") { if (fy < 0) fy = e.year; }
+                    else if (e.id == "alliance_join") joins++;
+                    else if (e.id == "alliance_leave") leaves++;
+                    else if (e.id == "alliance_motto") mott++;
+                }
+                string s = name + (en ? " alliance" : " — союз");
+                if (fy >= 0) s += en ? ", founded in Year " + fy.ToString("N0") : ", основан в году " + fy.ToString("N0");
+                if (motto.Length > 0) s += en ? ", motto: \"" + motto + "\"" : ", девиз: «" + motto + "»";
+                lines.Add(s + ".");
+
+                string mem = r.Get("mem");
+                if (mem.Length > 0)
+                {
+                    List<string> ml = new List<string>();
+                    string[] ms = mem.Split('、');
+                    for (int i = 0; i < ms.Length; i++) if (ms[i].Trim().Length > 0) ml.Add(ms[i].Trim());
+                    if (ml.Count > 0) lines.Add(en ? "Member states (" + ml.Count.ToString("N0") + "): " + JoinFirstTr(ml, 12, true) + "."
+                                                   : "Государства-участники (" + ml.Count.ToString("N0") + "): " + JoinFirstTr(ml, 12, false) + ".");
+                }
+                List<string> ev = new List<string>();
+                if (joins > 0) ev.Add(en ? joins.ToString("N0") + " joined" : "вступлений: " + joins.ToString("N0"));
+                if (leaves > 0) ev.Add(en ? leaves.ToString("N0") + " left" : "выходов: " + leaves.ToString("N0"));
+                if (mott > 0) ev.Add(en ? mott.ToString("N0") + " motto changes" : "смен девиза: " + mott.ToString("N0"));
+                if (ev.Count > 0) lines.Add((en ? "Recorded: " : "В летописи: ") + string.Join(", ", ev.ToArray()) + ".");
+            }
+            return lines;
+        }
+
+        static string BioCatNameTr(string key)
+        {
+            switch (key)
+            {
+                case "king": return I18n.Tr("国王", "Kings", "Короли");
+                case "leader": return I18n.Tr("领袖", "Leaders", "Лидеры");
+                case "warrior": return I18n.Tr("勇士", "Warriors", "Воины");
+                case "strong": return I18n.Tr("强者", "Champions", "Силачи");
+                case "longevity": return I18n.Tr("长寿", "Long-lived", "Долгожители");
+                case "wealthy": return I18n.Tr("富豪", "Wealthy", "Богачи");
+                case "fertile": return I18n.Tr("多子", "Prolific", "Многодетные");
+                case "renowned": return I18n.Tr("名望", "Renowned", "Знаменитые");
+                case "miracle": return I18n.Tr("神眷", "God-favored", "Любимцы бога");
+                default: return I18n.Tr("人物", "People", "Личности");
+            }
+        }
+
+        static string RoleTr(string s)
+        {
+            switch (s)
+            {
+                case "王": return I18n.Tr("王", "King", "Король");
+                case "国王": return I18n.Tr("国王", "King", "Король");
+                case "君主": return I18n.Tr("君主", "Monarch", "Монарх");
+                case "城主": return I18n.Tr("城主", "Mayor", "Глава города");
+                case "军团长": return I18n.Tr("军团长", "Commander", "Командир");
+                case "领袖": return I18n.Tr("领袖", "Leader", "Лидер");
+                case "勇士": return I18n.Tr("勇士", "Warrior", "Воин");
+                case "强者": return I18n.Tr("强者", "Champion", "Силач");
+                case "长寿": return I18n.Tr("长寿", "Elder", "Долгожитель");
+                case "富豪": return I18n.Tr("富豪", "Magnate", "Богач");
+                case "多子": return I18n.Tr("多子", "Parent", "Родитель");
+                case "名望": return I18n.Tr("名望", "Notable", "Знаменитый");
+                case "神眷": return I18n.Tr("神眷", "God-favored", "Любимец бога");
+                case "名士": return I18n.Tr("名士", "Notable", "Знатный");
+                case "先贤": return I18n.Tr("先贤", "Forebear", "Предок");
+                case "生灵": return I18n.Tr("生灵", "Mortal", "Смертный");
+                case "人物": return I18n.Tr("人物", "Person", "Персонаж");
+                default: return s;
+            }
+        }
+
+        // 外文模式下若头衔是未收录的中文自由称谓，退回其所属栏目名或通用身份，不留半截中文头衔
+        static string RoleTrClean(string s, List<string> cats)
+        {
+            string r = RoleTr(s);
+            for (int i = 0; i < r.Length; i++)
+                if (r[i] >= 0x4e00 && r[i] <= 0x9fff)
+                    return (cats != null && cats.Count > 0) ? BioCatNameTr(cats[0]) : I18n.Tr("人物", "Person", "Личность");
+            return r;
+        }
+
+        static string BioReasonTr(string r)
+        {
+            switch (r)
+            {
+                case "继位": return I18n.Tr("继位", "Succession", "Наследование");
+                case "神垂青": return I18n.Tr("神垂青", "God's favor", "Милость бога");
+                case "神降身": return I18n.Tr("神降身", "Possession", "Вселение бога");
+                case "神赐名": return I18n.Tr("神赐名", "Named by god", "Имя от бога");
+                case "神之圣痕": return I18n.Tr("神之圣痕", "Divine stigma", "Божественная стигма");
+                case "神之编辑": return I18n.Tr("神之编辑", "Divine edit", "Изменение богом");
+                case "见于史": return I18n.Tr("见于史", "In the chronicle", "В хронике");
+                case "旧主": return I18n.Tr("旧主", "Former ruler", "Бывший правитель");
+                case "城主": return I18n.Tr("城主", "Mayor", "Глава города");
+                case "军团长": return I18n.Tr("军团长", "Commander", "Командир");
+                default: return I18n.T(r);
+            }
+        }
+
+        static string BioSexTr(string s)
+        {
+            if (s == "男") return I18n.Tr("男", "Male", "Мужской");
+            if (s == "女") return I18n.Tr("女", "Female", "Женский");
+            return s;
+        }
+
+        static string BioCatTextTr(Chronicler.BioRow b)
+        {
+            string s = "";
+            for (int i = 0; i < b.cats.Count; i++)
+                s += (s.Length > 0 ? ", " : "") + BioCatNameTr(b.cats[i]);
+            return s;
+        }
+
+        static string BioSummaryTr(Chronicler.BioRow b)
+        {
+            bool en = I18n.Current == I18n.Lang.En;
+            System.Text.StringBuilder sb = new System.Text.StringBuilder();
+            string role = RoleTr(string.IsNullOrEmpty(b.role) ? b.title : b.role);
+            sb.Append(b.name);
+            List<string> idt = new List<string>();
+            if (role.Length > 0) idt.Add(role);
+            if (b.species.Length > 0) idt.Add(b.species);
+            if (b.sex.Length > 0) idt.Add(BioSexTr(b.sex));
+            if (idt.Count > 0) sb.Append(en ? ", " : ": ").Append(string.Join(", ", idt.ToArray()));
+            sb.Append(".");
+
+            if (b.birthApprox >= 0)
+                sb.Append(en ? " Born around Year " + b.birthApprox.ToString("N0") + "." : " Примерно родился(ась) в году " + b.birthApprox.ToString("N0") + ".");
+
+            List<string> orig = new List<string>();
+            if (b.kingdom.Length > 0) orig.Add(b.kingdom);
+            if (b.city.Length > 0) orig.Add(b.city);
+            if (orig.Count > 0)
+                sb.Append(en ? " Of " + string.Join(", ", orig.ToArray()) : " Происхождение: " + string.Join(", ", orig.ToArray())).Append(".");
+            if (b.clan.Length > 0)
+                sb.Append(en ? " Of the " + b.clan + " clan." : " Клан: " + b.clan + ".");
+
+            if (b.role == "国王")
+            {
+                if (b.reign >= 0) sb.Append(en ? " Reigned for about " + b.reign.ToString("N0") + " years" : " Правил(а) около " + b.reign.ToString("N0") + " лет");
+                else sb.Append(en ? " Once ruled a kingdom" : " Был(а) правителем государства");
+                if (b.life > 0) sb.Append(en ? " (species lifespan ~" + b.life.ToString("N0") + " yrs)" : " (срок жизни вида ~" + b.life.ToString("N0") + " лет)");
+                if (b.lastKing) sb.Append(en ? ", last ruler before the fall" : ", последний правитель перед падением");
+                sb.Append(".");
+            }
+            else if (b.role == "城主" || b.role == "军团长")
+                sb.Append(en ? (b.role == "城主" ? " Once governed a city." : " Once commanded an army.") : (b.role == "城主" ? " Управлял(а) городом." : " Командовал(а) армией."));
+            if (b.kills > 0) sb.Append(en ? " Killed " + b.kills.ToString("N0") + " in life." : " Убил(а) за жизнь: " + b.kills.ToString("N0") + ".");
+            if (b.renown > 0) sb.Append(en ? " Renown " + b.renown.ToString("N0") + "." : " Известность " + b.renown.ToString("N0") + ".");
+            if (b.children > 0) sb.Append(en ? " Had " + b.children.ToString("N0") + " children." : " Детей: " + b.children.ToString("N0") + ".");
+            if (b.traits.Length > 0) sb.Append(en ? " Traits: " : " Черты: ").Append(b.traits).Append(".");
+            if (b.quote.Length > 0) sb.Append(en ? " Once said: " : " Слова: ").Append(b.quote);
+            if (b.dead)
+            {
+                sb.Append(en ? " Died in Year " + b.death.ToString("N0") : " Умер(ла) в году " + b.death.ToString("N0"));
+                if (b.age >= 0) sb.Append(en ? ", aged ~" + b.age.ToString("N0") : ", возраст ~" + b.age.ToString("N0"));
+                if (b.cause.Length > 0) sb.Append(" (" + I18n.T(b.cause) + ")");
+                sb.Append(".");
+            }
+            else sb.Append(en ? " Still alive." : " Ныне жив(а).");
+            return sb.ToString();
+        }
+
+        void DrawBiosForeign()
+        {
+            List<Chronicler.BioRow> bios = BiosForDraw();
+            bool en = I18n.Current == I18n.Lang.En;
+            float avail = Mathf.Max(220f, Mathf.Max(300f, _rect.width - 28f) - _fs * 9.6f - 26f);
+            GUILayout.BeginHorizontal();
+            float hx = 0f;
+            for (int i = 0; i < BioCatKeys.Length; i++)
+            {
+                string key = BioCatKeys[i];
+                int cnt = CountBioCatIn(bios, key);
+                if (key.Length > 0 && cnt == 0) continue;
+                string lbl = (key.Length == 0 ? (en ? "All" : "Все") : BioCatNameTr(key)) + " " + cnt;
+                float w = TextW(_chip, lbl) + 22f;
+                if (hx > 0f && hx + w > avail) { GUILayout.EndHorizontal(); GUILayout.BeginHorizontal(); hx = 0f; }
+                if (L.RawButton(lbl, _bioCat == key ? _subOn : _chip, GUILayout.Height(RowH(7)), GUILayout.Width(w)))
+                { _pendBioCat = key; }
+                GUILayout.Space(4f); hx += w + 4f;
+            }
+            GUILayout.EndHorizontal();
+            GUILayout.Space(3);
+
+            if (_bio >= 0 && _bio < bios.Count)
+            {
+                Chronicler.BioRow b = bios[_bio];
+                GazeSectionRaw(b.name + (en ? " — Biography" : " — биография"));
+                if (b.summary.Length > 0) GazeKVRaw("小传", BioSummaryTr(b));
+                if (b.quote.Length > 0) GazeKVRaw("语录", b.quote);
+                GazeKVRaw("身份", RoleTrClean(!string.IsNullOrEmpty(b.role) ? b.role : (b.title == "王" ? "君主" : b.title), b.cats));
+                GazeKVRaw("栏目", BioCatTextTr(b));
+                GazeKVRaw("登记缘由", BioReasonTr(b.reason));
+                if (b.species.Length > 0) GazeKVRaw("族类", b.species);
+                if (b.sex.Length > 0) GazeKVRaw("性别", BioSexTr(b.sex));
+                if (b.age >= 0) GazeKVRaw("年龄", en ? (b.dead ? "Aged ~" : "About ") + b.age.ToString("N0") + " yrs"
+                                                      : (b.dead ? "Прожил(а) около " : "Около ") + b.age.ToString("N0") + " лет");
+                if (b.life > 0) GazeKVRaw("寿命", en ? "~" + b.life.ToString("N0") + " yrs" : "~" + b.life.ToString("N0") + " лет");
+                if (b.kingdom.Length > 0) GazeKVRaw("所属", b.kingdom);
+                if (b.city.Length > 0) GazeKVRaw("城邑", b.city);
+                if (b.clan.Length > 0) GazeKVRaw("氏族", b.clan);
+                if (b.religion.Length > 0) GazeKVRaw("信仰", b.religion);
+                if (b.culture.Length > 0) GazeKVRaw("文化", b.culture);
+                if (b.language.Length > 0) GazeKVRaw("语言", b.language);
+                if (b.traits.Length > 0) GazeKVRaw("特质", b.traits);
+                GazeKVRaw("见于史", b.first >= 0
+                    ? (en ? "Years " + b.first.ToString("N0") + "–" + (b.last >= 0 ? b.last : b.first).ToString("N0") + " (" + b.tenure.ToString("N0") + " yrs)"
+                          : "Годы " + b.first.ToString("N0") + "–" + (b.last >= 0 ? b.last : b.first).ToString("N0") + " (" + b.tenure.ToString("N0") + " лет)")
+                    : I18n.Tr("年份不详", "Years unknown", "Годы неизвестны"));
+                if (b.title == "王")
+                    GazeKVRaw("在位", b.lastKing ? I18n.Tr("亡国之主", "Last king before fall", "Последний король перед падением")
+                        : (en ? "~" + b.tenure.ToString("N0") + " yrs" : "~" + b.tenure.ToString("N0") + " лет") +
+                          (b.life > 0 ? (en ? " (" + Math.Min(999, b.tenure * 100 / b.life) + "% of lifespan)" : " (" + Math.Min(999, b.tenure * 100 / b.life) + "% жизни)") : ""));
+                if (b.kills >= 0) GazeKVRaw("击杀", b.kills.ToString("N0"));
+                if (b.renown > 0) GazeKVRaw("名望", b.renown.ToString("N0"));
+                if (b.children >= 0) GazeKVRaw("子女", b.children.ToString("N0"));
+                if (b.money >= 0) GazeKVRaw("财富", b.money.ToString("N0"));
+                if (b.happiness >= 0)
+                {
+                    string hl = b.happiness >= 70 ? (en ? "Joyful" : "Радость") : b.happiness >= 40 ? (en ? "Content" : "Спокойствие") : (en ? "Sorrowful" : "Печаль");
+                    GazeKVRaw("心境", hl + " (" + b.happiness + ")");
+                }
+                GazeKVRaw("结局", b.dead
+                    ? (en ? "Died in Year " + b.death.ToString("N0") : "Умер в году " + b.death.ToString("N0")) + (b.cause.Length > 0 ? " (" + I18n.T(b.cause) + ")" : "")
+                    : I18n.Tr("今尚在世", "still alive", "ещё жив"));
+            }
+
+            int shown = 0;
+            for (int i = 0; i < bios.Count; i++)
+            {
+                Chronicler.BioRow b = bios[i];
+                if (_filter == 0 && b.dead) continue;
+                if (_filter == 1 && !b.dead) continue;
+                if (!b.HasCat(_bioCat)) continue;
+                shown++;
+                string bt = RoleTrClean(b.title == "王" ? "王" : b.title, b.cats);
+                string main = (b.dead ? "† " : "· ") + b.name + "  " + bt;
+                string sub = b.dead
+                    ? (en ? "Died in Year " + b.death.ToString("N0") : "Умер в году " + b.death.ToString("N0"))
+                    : (b.title == "王" ? (en ? "Reign " + b.tenure.ToString("N0") + " yrs" : "Правление " + b.tenure.ToString("N0") + " лет")
+                                       : (en ? "In chronicle " + b.tenure.ToString("N0") + " yrs" : "В хронике " + b.tenure.ToString("N0") + " лет"));
+                string rsTr = BioReasonTr(b.reason);
+                sub += (en ? "  · Reason: " : "  · Причина: ") + rsTr;
+                string rl = RoleTrClean(!string.IsNullOrEmpty(b.role) ? b.role : b.title, b.cats);
+                if (rl.Length > 0 && rl != bt && rl != rsTr && b.role != "国王") sub += "  · " + rl;
+                if (b.age >= 0) sub += en ? (b.dead ? "  · aged ~" : "  · age ~") + b.age.ToString("N0") + " yrs"
+                                          : "  · возраст ~" + b.age.ToString("N0") + " лет";
+                if (b.kingdom.Length > 0) sub += "  · " + b.kingdom;
+                if (b.kills >= 0) sub += (en ? "  · kills " : "  · убийств ") + b.kills.ToString("N0");
+                if (L.RawButton(main + "\n" + sub, _bio == i ? _subOn : (b.dead ? _cardDim : _card))) _pendBioToggle = i;
+            }
+            if (shown == 0) L.RawLabel(_bioCat.Length > 0
+                ? I18n.Tr("此栏暂无人物。", "No one in this category yet.", "В этой рубрике пока никого.")
+                : I18n.Tr("尚无可立传之人。", "No one worthy of a biography yet.", "Пока никого достойного биографии."), _meta);
+
+
+            if (Chronicler.Artifacts.Count > 0)
+            {
+                GazeSection("受神触碰者");
+                string lbl = (en ? "Also touched by god: " + Chronicler.Artifacts.Count : "Ещё отмечены богом: " + Chronicler.Artifacts.Count) +
+                             (_showArtifacts ? (en ? " (collapse)" : " (свернуть)") : (en ? " (expand)" : " (развернуть)"));
+                if (L.RawButton(lbl, _card)) _pendArtToggle = true;
+                if (_showArtifacts)
+                {
+                    for (int i = 0; i < Chronicler.Artifacts.Count && i < 300; i++)
+                    {
+                        Chronicler.ArtifactRow a = Chronicler.Artifacts[i];
+                        string t = a.deed ?? "";
+                        L.RawLabel("· " + (en ? "Year " : "Год ") + a.year.ToString("N0") + "  " + a.name + "  " + I18n.T(t), _meta);
+                    }
+                    if (Chronicler.Artifacts.Count > 300)
+                        L.RawLabel(en ? "... and " + (Chronicler.Artifacts.Count - 300) + " more." : "... и ещё " + (Chronicler.Artifacts.Count - 300) + ".", _meta);
+                }
+            }
+        }
         static string Or(string s, string fallback) { return string.IsNullOrEmpty(s) ? fallback : s; }
 
         /// <summary>「当前值（峰 N）」：attr 是当前、peak 是历史最高，两张表别混。

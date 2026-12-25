@@ -538,6 +538,63 @@ namespace ChronicleClaw
                         Tr("尚未落盘（有变更后自动写）", "not saved yet (auto on next change)", "ещё не сохранён (запишется после изменения)"));
                 }
             }
+
+            // 王位世系单线化与无时间倒挂校验（跨回放线合并后仍应每段 end>=start、起始年不降序）
+            int kChecked = 0, kBad = 0;
+            string kFirstBad = "";
+            List<Registry.Row> kRows = Registry.Rows(Registry.KindKingdom, "", -1);
+            for (int i = 0; i < kRows.Count; i++)
+            {
+                Registry.Row kr = kRows[i];
+                string kid = kr.id != null && kr.id.StartsWith("K:", StringComparison.Ordinal) ? kr.id.Substring(2) : "";
+                if (kid.Length == 0) continue;
+                List<string> kl = Chronicler.KingLine(kid);
+                int prevStart = -1;
+                for (int j = 0; j < kl.Count; j++)
+                {
+                    string row = kl[j];
+                    int sep = row.LastIndexOf('　');
+                    if (sep < 0) { kBad++; kFirstBad = row; break; }
+                    int dash = row.IndexOf('–', sep);
+                    int s0, e0;
+                    if (dash < 0 || !int.TryParse(row.Substring(sep + 1, dash - sep - 1).Replace(",", ""), out s0) ||
+                        !int.TryParse(row.Substring(dash + 1).Replace(",", ""), out e0))
+                    { kBad++; kFirstBad = row; break; }
+                    if (e0 < s0 || s0 < prevStart) { kBad++; kFirstBad = row + " (prevStart=" + prevStart + ")"; break; }
+                    prevStart = s0;
+                }
+                kChecked++;
+            }
+            Add(s, r, kBad == 0 ? Ok : Bad,
+                Tr("王位世系连续性", "Succession continuity", "Непрерывность династии"),
+                kBad == 0
+                    ? Tr(kChecked + " 个王国世系无时间倒挂", kChecked + " kingdom lines free of time inversion", "Линий без временных сдвигов: " + kChecked)
+                    : Tr("发现 " + kBad + " 处：" + kFirstBad, "Issues: " + kBad + " — " + kFirstBad, "Нарушений: " + kBad + " — " + kFirstBad));
+
+            // 分卷合并/另起一致性（纯内存校验，自动还原）
+            string cMsg;
+            bool cOk = Chronicler.DebugChapterCheck(out cMsg);
+            Add(s, r, cOk ? Ok : Bad,
+                Tr("分卷并卷一致性", "Volume merge consistency", "Согласованность слияния томов"),
+                Tr(cMsg, cMsg, cMsg));
+
+            // 三语固定标签（外文界面下不应残留中文）
+            if (I18n.Current != I18n.Lang.Zh)
+            {
+                string[] fl = { "纪略", "国史", "小传", "心境", "描述", "本线", "全部线", "← 目录", "始末" };
+                int fBad = 0;
+                string fSample = "";
+                for (int i = 0; i < fl.Length; i++)
+                {
+                    string tr = I18n.T(fl[i]);
+                    for (int c = 0; c < tr.Length; c++)
+                        if (tr[c] >= 0x4e00 && tr[c] <= 0x9fff) { fBad++; fSample = fl[i] + "→" + tr; break; }
+                }
+                Add(s, r, fBad == 0 ? Ok : Bad,
+                    Tr("三语固定标签", "Trilingual fixed labels", "Фиксированные подписи (3 языка)"),
+                    fBad == 0 ? Tr("外文标签无中文残留", "no CJK left in translated labels", "нет китайских иероглифов в подписях")
+                              : Tr("残留 " + fBad + " 个：" + fSample, "leftover: " + fSample, "остатки: " + fSample));
+            }
         }
 
         static void BuildDiagnostics(Report r, Section s)
